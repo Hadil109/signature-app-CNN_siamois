@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SecureSign - Vérification de Signatures Bancaires</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+    <div class="container-fluid">
+        <!-- Navigation -->
+        <nav class="navbar">
+            <div class="navbar-container">
+                <div class="logo">
+                    <i class="fas fa-certificate"></i>
+                    <span>SecureSign</span>
+                </div>
+                <ul class="nav-menu">
+                    <li><a href="/" class="nav-link active">Accueil</a></li>
+                    <li><a href="/dashboard" class="nav-link">Tableau de Bord</a></li>
+                    <li><a href="/enroll" class="nav-link">Enrôlement</a></li>
+                    <li><a href="/verify" class="nav-link">Vérification</a></li>
+                    <li><a href="/clients" class="nav-link">Clients</a></li>
+                </ul>
+            </div>
+        </nav>
+
+        <!-- Hero Section -->
+        <section class="hero">
+            <div class="hero-copy">
+                <span class="eyebrow">Système de validation bancaire</span>
+                <h1 class="hero-title">
+                    <i class="fas fa-shield-alt"></i>
+                    Vérifiez chaque signature avec confiance
+                </h1>
+                <p class="hero-subtitle">
+                    SecureSign transforme la vérification de signatures en un parcours clair, rapide et sécurisé pour vos opérations bancaires.
+                </p>
+                <div class="hero-buttons">
+                    <a href="/enroll" class="btn btn-primary">
+                        <i class="fas fa-user-plus"></i> Enrôler un client
+                    </a>
+                    <a href="/verify" class="btn btn-secondary">
+                        <i class="fas fa-check-circle"></i> Vérifier une signature
+                    </a>
+                </div>
+                <div class="hero-highlights">
+                    <div class="highlight-card">
+                        <i class="fas fa-bolt"></i>
+                        <div>
+                            <strong>Traitement instantané</strong>
+                            Résultat en moins de 10 secondes
+                        </div>
+                    </div>
+                    <div class="highlight-card">
+                        <i class="fas fa-lock"></i>
+                        <div>
+                            <strong>Sécurité maximale</strong>
+                            Protection des données confidentielles
+                        </div>
+                    </div>
+                    <div class="highlight-card">
+                        <i class="fas fa-chart-line"></i>
+                        <div>
+                            <strong>Analyse intelligente</strong>
+                            Basé sur un modèle IA performant
+                        </div>
+                    </div>
+                    <div class="highlight-card">
+                        <i class="fas fa-user-check"></i>
+                        <div>
+                            <strong>Expérience fluide</strong>
+                            Interface claire et accessible
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="hero-image">
+                <div class="hero-glow"></div>
+                <div class="signature-animation">
+                    <svg viewBox="0 0 200 100" width="200" height="100">
+                        <path d="M 10 50 Q 50 20 100 50 T 190 50" 
+                              stroke="#0066cc" stroke-width="3" fill="none" 
+                              stroke-linecap="round" class="animated-signature"/>
+                    </svg>
+                </div>
+            </div>
+        </section>
+
+        <section class="quick-actions">
+            <div class="quick-actions-grid">
+                <a href="/enroll" class="action-card">
+                    <i class="fas fa-user-plus"></i>
+                    <h3>Enrôler un Client</h3>
+                    <p>Ajoutez rapidement un client et capturez ses signatures de référence.</p>
+                </a>
+                <a href="/verify" class="action-card">
+                    <i class="fas fa-check-circle"></i>
+                    <h3>Vérifier une Signature</h3>
+                    <p>Contrôlez l'authenticité d'une signature en quelques clics.</p>
+                </a>
+                <a href="/clients" class="action-card">
+                    <i class="fas fa-users"></i>
+                    <h3>Gérer les Clients</h3>
+                    <p>Consultez, recherchez et supprimez des clients en toute simplicité.</p>
+                </a>
+            </div>
+        </section>
+
+        <!-- Features Section -->
+        <section class="features">
+            <h2>Caractéristiques Principales</h2>
+            <div class="features-grid">
+                <div class="feature-card">
+                    <i class="fas fa-brain"></i>
+                    <h3>Intelligence Artificielle</h3>
+                    <p>Modèle Siamese Encoder basé sur ResNet50 pour une analyse précise</p>
+                </div>
+                <div class="feature-card">
+                    <i class="fas fa-user-check"></i>
+                    <h3>Enrôlement Rapide</h3>
+                    <p>Ajoutez des signatures de référence en quelques secondes</p>
+                </div>
+                <div class="feature-card">
+                    <i class="fas fa-chart-line"></i>
+                    <h3>Haute Précision</h3>
+                    <p>Détectez les falsifications avec une fiabilité de 91%+</p>
+                </div>
+                <div class="feature-card">
+                    <i class="fas fa-lock"></i>
+                    <h3>Sécurité Bancaire</h3>
+                    <p>Conforme aux normes de sécurité bancaire internationales</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- Stats Section -->
+        <section class="stats" id="stats-section">
+            <h2>État du Système</h2>
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="stat-number" id="stat-clients">0</div>
+                    <div class="stat-label">Clients Enrôlés</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-number" id="stat-signatures">0</div>
+                    <div class="stat-label">Signatures</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-number" id="stat-verifications">0</div>
+                    <div class="stat-label">Vérifications</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-number" id="stat-status">✓</div>
+                    <div class="stat-label">Statut Système</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <p>&copy; 2026 SecureSign - Système Bancaire de Vérification de Signatures</p>
+            <p>Technologie: Siamese Encoder | ResNet50 | TensorFlow</p>
+        </footer>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>
