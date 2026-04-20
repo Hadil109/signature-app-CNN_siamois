@@ -1,3 +1,6 @@
+# signature verification app : CNN siamois + resnet 
+#Téléchargement du modéle deep learning est disponible ici : 
+     https://drive.google.com/drive/folders/1tN8JMk2e8mStA7vPA0yB72w1YoXYObPw?usp=sharing
 # 🏦 SecureSign - Application Bancaire de Vérification de Signatures
 
 Application complète de vérification automatique de signatures manuscrites utilisant un modèle Siamese Encoder (ResNet50) pour la sécurité bancaire.
