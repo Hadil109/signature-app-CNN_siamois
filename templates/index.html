@@ -3,168 +3,1084 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SecureSign - Vérification de Signatures Bancaires</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <title>SecureSign — Vérification de Signatures Bancaires</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300;1,400&family=Syne:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+        :root {
+            --ink:        #08111f;
+            --ink-2:      #0d1c30;
+            --ink-3:      #152540;
+            --gold:       #c9a84c;
+            --gold-2:     #e8c97a;
+            --gold-pale:  rgba(201,168,76,0.12);
+            --white:      #ffffff;
+            --ghost:      rgba(255,255,255,0.06);
+            --ghost-2:    rgba(255,255,255,0.10);
+            --ghost-3:    rgba(255,255,255,0.04);
+            --txt-muted:  rgba(255,255,255,0.40);
+            --txt-mid:    rgba(255,255,255,0.65);
+            --sidebar-w:  240px;
+            --header-h:   60px;
+            --radius:     14px;
+        }
+
+        /* ── SCROLLBAR ── */
+        ::-webkit-scrollbar { width: 5px; }
+        ::-webkit-scrollbar-track { background: var(--ink); }
+        ::-webkit-scrollbar-thumb { background: var(--ink-3); border-radius: 99px; }
+
+        body {
+            font-family: 'Syne', sans-serif;
+            background: var(--ink);
+            color: var(--white);
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* ── NOISE TEXTURE ── */
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+            pointer-events: none;
+            z-index: 1000;
+            opacity: 0.6;
+        }
+
+        /* ── AMBIENT GLOW ── */
+        body::after {
+            content: '';
+            position: fixed;
+            top: -30%;
+            left: -10%;
+            width: 60%;
+            height: 60%;
+            background: radial-gradient(ellipse, rgba(201,168,76,0.07) 0%, transparent 65%);
+            pointer-events: none;
+            z-index: 0;
+        }
+
+        /* ══════════════════════════════
+           NAVBAR
+        ══════════════════════════════ */
+        .navbar {
+            position: sticky;
+            top: 0;
+            z-index: 200;
+            height: var(--header-h);
+            background: rgba(8,17,31,0.85);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border-bottom: 1px solid rgba(255,255,255,0.07);
+            display: flex;
+            align-items: center;
+            padding: 0 2rem;
+            gap: 1.5rem;
+        }
+
+        .logo {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            text-decoration: none;
+        }
+
+        .logo-mark {
+            width: 32px;
+            height: 32px;
+            border: 1.5px solid var(--gold);
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .logo-mark::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: var(--gold-pale);
+        }
+
+        .logo-mark i {
+            color: var(--gold);
+            font-size: 0.75rem;
+            position: relative;
+        }
+
+        .logo-text {
+            font-family: 'Syne', sans-serif;
+            font-weight: 700;
+            font-size: 1.05rem;
+            letter-spacing: 0.06em;
+            color: var(--white);
+            text-transform: uppercase;
+        }
+
+        .logo-text span { color: var(--gold); }
+
+        .navbar-spacer { flex: 1; }
+
+        .status-pill {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.72rem;
+            font-weight: 600;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            color: #5cdb95;
+            padding: 0.35rem 1rem;
+            border: 1px solid rgba(92,219,149,0.2);
+            border-radius: 99px;
+            background: rgba(92,219,149,0.06);
+        }
+
+        .pulse {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #5cdb95;
+            box-shadow: 0 0 0 0 rgba(92,219,149,0.5);
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%   { box-shadow: 0 0 0 0 rgba(92,219,149,0.5); }
+            70%  { box-shadow: 0 0 0 6px rgba(92,219,149,0); }
+            100% { box-shadow: 0 0 0 0 rgba(92,219,149,0); }
+        }
+
+        /* ══════════════════════════════
+           LAYOUT
+        ══════════════════════════════ */
+        .layout {
+            display: flex;
+            flex: 1;
+            min-height: 0;
+            position: relative;
+            z-index: 1;
+        }
+
+        /* ══════════════════════════════
+           SIDEBAR
+        ══════════════════════════════ */
+        .sidebar {
+            width: var(--sidebar-w);
+            flex-shrink: 0;
+            background: var(--ink-2);
+            border-right: 1px solid rgba(255,255,255,0.05);
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+        }
+
+        .sidebar-nav { padding: 2rem 0; flex: 1; }
+
+        .sidebar-section { margin-bottom: 2.5rem; }
+
+        .sidebar-label {
+            font-size: 0.6rem;
+            font-weight: 700;
+            letter-spacing: 0.2em;
+            text-transform: uppercase;
+            color: var(--txt-muted);
+            padding: 0 1.5rem 0.75rem;
+        }
+
+        .nav-link {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            padding: 0.7rem 1.5rem;
+            color: var(--txt-mid);
+            text-decoration: none;
+            font-size: 0.82rem;
+            font-weight: 500;
+            letter-spacing: 0.02em;
+            transition: all 0.2s;
+            position: relative;
+        }
+
+        .nav-link i {
+            width: 16px;
+            text-align: center;
+            font-size: 0.8rem;
+            transition: color 0.2s;
+        }
+
+        .nav-link::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 50%;
+            transform: translateY(-50%) scaleY(0);
+            width: 2px;
+            height: 60%;
+            background: var(--gold);
+            border-radius: 0 2px 2px 0;
+            transition: transform 0.2s;
+        }
+
+        .nav-link:hover {
+            color: var(--white);
+            background: var(--ghost);
+            padding-left: 1.75rem;
+        }
+
+        .nav-link:hover i { color: var(--gold); }
+
+        .nav-link.active {
+            color: var(--gold-2);
+            background: var(--gold-pale);
+            padding-left: 1.75rem;
+        }
+
+        .nav-link.active i { color: var(--gold); }
+
+        .nav-link.active::before { transform: translateY(-50%) scaleY(1); }
+
+        /* sidebar system card */
+        .sys-card {
+            margin: 0 1rem 1.5rem;
+            background: var(--ghost-3);
+            border: 1px solid rgba(255,255,255,0.06);
+            border-radius: 10px;
+            padding: 1.1rem;
+        }
+
+        .sys-row {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.77rem;
+            padding: 0.3rem 0;
+        }
+
+        .sys-row + .sys-row { border-top: 1px solid rgba(255,255,255,0.05); margin-top: 0.3rem; padding-top: 0.6rem; }
+
+        .sys-ico {
+            width: 22px;
+            height: 22px;
+            background: var(--gold-pale);
+            border-radius: 5px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .sys-ico i { color: var(--gold); font-size: 0.65rem; }
+
+        .sys-key { color: var(--txt-muted); flex: 1; }
+        .sys-val { color: var(--gold-2); font-weight: 600; letter-spacing: 0.03em; }
+
+        /* ══════════════════════════════
+           MAIN
+        ══════════════════════════════ */
+        .main {
+            flex: 1;
+            overflow-y: auto;
+            padding: 3rem 2.5rem;
+        }
+
+        .wrap { max-width: 1060px; margin: 0 auto; }
+
+        /* ══════════════════════════════
+           HERO
+        ══════════════════════════════ */
+        .hero {
+            display: grid;
+            grid-template-columns: 1fr 400px;
+            gap: 0;
+            border-radius: 20px;
+            overflow: hidden;
+            border: 1px solid rgba(255,255,255,0.07);
+            margin-bottom: 3rem;
+            position: relative;
+        }
+
+        .hero-left {
+            background: var(--ink-2);
+            padding: 3.5rem;
+            position: relative;
+            overflow: hidden;
+        }
+
+        /* diagonal accent line */
+        .hero-left::before {
+            content: '';
+            position: absolute;
+            top: -60px;
+            right: -60px;
+            width: 200px;
+            height: 200px;
+            border: 1px solid rgba(201,168,76,0.12);
+            border-radius: 50%;
+        }
+
+        .hero-left::after {
+            content: '';
+            position: absolute;
+            top: -20px;
+            right: -20px;
+            width: 120px;
+            height: 120px;
+            border: 1px solid rgba(201,168,76,0.08);
+            border-radius: 50%;
+        }
+
+        .hero-tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.68rem;
+            font-weight: 700;
+            letter-spacing: 0.15em;
+            text-transform: uppercase;
+            color: var(--gold);
+            border: 1px solid rgba(201,168,76,0.25);
+            border-radius: 4px;
+            padding: 0.35rem 0.8rem;
+            margin-bottom: 2rem;
+            background: var(--gold-pale);
+        }
+
+        .hero-title {
+            font-family: 'Cormorant Garamond', serif;
+            font-size: 4rem;
+            font-weight: 300;
+            line-height: 1.05;
+            letter-spacing: -0.01em;
+            color: var(--white);
+            margin-bottom: 1.5rem;
+        }
+
+        .hero-title em {
+            font-style: italic;
+            color: var(--gold-2);
+        }
+
+        .hero-sub {
+            font-size: 0.87rem;
+            font-weight: 400;
+            color: var(--txt-mid);
+            line-height: 1.75;
+            max-width: 400px;
+            margin-bottom: 2.5rem;
+        }
+
+        .hero-actions {
+            display: flex;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+        }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.75rem 1.5rem;
+            font-family: 'Syne', sans-serif;
+            font-size: 0.8rem;
+            font-weight: 600;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            border-radius: 8px;
+            text-decoration: none;
+            cursor: pointer;
+            border: none;
+            transition: all 0.2s;
+        }
+
+        .btn-gold {
+            background: var(--gold);
+            color: var(--ink);
+        }
+
+        .btn-gold:hover {
+            background: var(--gold-2);
+            transform: translateY(-1px);
+            box-shadow: 0 8px 24px rgba(201,168,76,0.25);
+        }
+
+        .btn-ghost {
+            background: transparent;
+            color: var(--white);
+            border: 1px solid rgba(255,255,255,0.15);
+        }
+
+        .btn-ghost:hover {
+            border-color: rgba(255,255,255,0.35);
+            background: var(--ghost-2);
+        }
+
+        /* hero right panel */
+        .hero-right {
+            background: linear-gradient(175deg, #0f1e35 0%, #0d1826 100%);
+            border-left: 1px solid rgba(255,255,255,0.06);
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 2.5rem;
+            gap: 1.5rem;
+        }
+
+        /* signature canvas */
+        .sig-card {
+            background: var(--ghost);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 12px;
+            padding: 1.75rem 1.5rem 1.25rem;
+            position: relative;
+        }
+
+        .sig-label {
+            font-size: 0.6rem;
+            font-weight: 700;
+            letter-spacing: 0.15em;
+            text-transform: uppercase;
+            color: var(--txt-muted);
+            margin-bottom: 1rem;
+        }
+
+        .sig-card svg { width: 100%; display: block; }
+
+        @keyframes draw {
+            from { stroke-dashoffset: 500; }
+            to   { stroke-dashoffset: 0; }
+        }
+
+        .sig-path-1, .sig-path-2 {
+            stroke-dasharray: 500;
+            stroke-dashoffset: 500;
+        }
+
+        .sig-path-1 { animation: draw 2.5s cubic-bezier(0.4,0,0.2,1) 0.3s forwards; }
+        .sig-path-2 { animation: draw 1.5s cubic-bezier(0.4,0,0.2,1) 2.5s forwards; }
+
+        .sig-badge {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-top: 1.1rem;
+            padding-top: 1rem;
+            border-top: 1px solid rgba(255,255,255,0.06);
+        }
+
+        .sig-status {
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+            font-size: 0.72rem;
+            font-weight: 600;
+            color: #5cdb95;
+            letter-spacing: 0.03em;
+        }
+
+        .sig-status i { font-size: 0.65rem; }
+
+        .sig-score {
+            font-family: 'Cormorant Garamond', serif;
+            font-size: 1.3rem;
+            font-weight: 600;
+            color: var(--gold-2);
+        }
+
+        /* hero mini stats */
+        .hero-metrics {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 0.75rem;
+        }
+
+        .metric {
+            background: var(--ghost);
+            border: 1px solid rgba(255,255,255,0.07);
+            border-radius: 10px;
+            padding: 1rem 1.1rem;
+            transition: border-color 0.2s;
+        }
+
+        .metric:hover { border-color: rgba(201,168,76,0.3); }
+
+        .metric-val {
+            font-family: 'Cormorant Garamond', serif;
+            font-size: 1.8rem;
+            font-weight: 600;
+            color: var(--gold-2);
+            line-height: 1;
+            margin-bottom: 0.25rem;
+        }
+
+        .metric-lbl {
+            font-size: 0.62rem;
+            font-weight: 600;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--txt-muted);
+        }
+
+        /* ══════════════════════════════
+           SECTION TITLE
+        ══════════════════════════════ */
+        .section-title {
+            display: flex;
+            align-items: baseline;
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .section-title h2 {
+            font-family: 'Cormorant Garamond', serif;
+            font-size: 1.8rem;
+            font-weight: 300;
+            color: var(--white);
+            letter-spacing: 0.01em;
+        }
+
+        .section-title h2 em { font-style: italic; color: var(--gold-2); }
+
+        .title-line {
+            flex: 1;
+            height: 1px;
+            background: linear-gradient(to right, rgba(255,255,255,0.08), transparent);
+        }
+
+        /* ══════════════════════════════
+           ACTION CARDS
+        ══════════════════════════════ */
+        .actions-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 1px;
+            background: rgba(255,255,255,0.06);
+            border-radius: 16px;
+            overflow: hidden;
+            border: 1px solid rgba(255,255,255,0.06);
+            margin-bottom: 3rem;
+        }
+
+        .action-card {
+            background: var(--ink-2);
+            padding: 2rem 1.75rem;
+            text-decoration: none;
+            color: inherit;
+            display: flex;
+            flex-direction: column;
+            gap: 0;
+            transition: background 0.25s;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .action-card::before {
+            content: '';
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            height: 2px;
+            background: var(--gold);
+            transform: scaleX(0);
+            transform-origin: left;
+            transition: transform 0.3s ease;
+        }
+
+        .action-card:hover { background: var(--ink-3); }
+        .action-card:hover::before { transform: scaleX(1); }
+
+        .ac-num {
+            font-family: 'Cormorant Garamond', serif;
+            font-size: 3rem;
+            font-weight: 300;
+            color: rgba(201,168,76,0.15);
+            line-height: 1;
+            margin-bottom: 1.25rem;
+            transition: color 0.3s;
+        }
+
+        .action-card:hover .ac-num { color: rgba(201,168,76,0.3); }
+
+        .ac-icon {
+            width: 40px;
+            height: 40px;
+            border: 1px solid rgba(201,168,76,0.2);
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 1.25rem;
+            background: var(--gold-pale);
+            transition: all 0.2s;
+        }
+
+        .ac-icon i { color: var(--gold); font-size: 0.85rem; }
+
+        .action-card:hover .ac-icon {
+            background: var(--gold);
+            border-color: var(--gold);
+        }
+
+        .action-card:hover .ac-icon i { color: var(--ink); }
+
+        .ac-title {
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: var(--white);
+            letter-spacing: 0.03em;
+            margin-bottom: 0.5rem;
+        }
+
+        .ac-desc {
+            font-size: 0.79rem;
+            color: var(--txt-muted);
+            line-height: 1.65;
+            flex: 1;
+        }
+
+        .ac-cta {
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+            margin-top: 1.5rem;
+            font-size: 0.72rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: var(--gold);
+            transition: gap 0.2s;
+        }
+
+        .action-card:hover .ac-cta { gap: 0.7rem; }
+
+        /* ══════════════════════════════
+           FEATURES
+        ══════════════════════════════ */
+        .features-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 1rem;
+            margin-bottom: 3rem;
+        }
+
+        .feat {
+            background: var(--ink-2);
+            border: 1px solid rgba(255,255,255,0.06);
+            border-radius: 14px;
+            padding: 1.75rem;
+            display: flex;
+            gap: 1.25rem;
+            align-items: flex-start;
+            transition: all 0.25s;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .feat::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 3px;
+            height: 100%;
+            background: var(--gold);
+            transform: scaleY(0);
+            transform-origin: bottom;
+            transition: transform 0.3s ease;
+        }
+
+        .feat:hover {
+            border-color: rgba(201,168,76,0.2);
+            background: var(--ink-3);
+        }
+
+        .feat:hover::after { transform: scaleY(1); }
+
+        .feat-ico {
+            flex-shrink: 0;
+            width: 42px;
+            height: 42px;
+            background: var(--gold-pale);
+            border: 1px solid rgba(201,168,76,0.2);
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .feat-ico i { color: var(--gold); font-size: 0.9rem; }
+
+        .feat h3 {
+            font-size: 0.88rem;
+            font-weight: 700;
+            color: var(--white);
+            letter-spacing: 0.03em;
+            margin-bottom: 0.45rem;
+        }
+
+        .feat p {
+            font-size: 0.8rem;
+            color: var(--txt-muted);
+            line-height: 1.65;
+        }
+
+        /* ══════════════════════════════
+           STATS BAND
+        ══════════════════════════════ */
+        .stats-band {
+            border: 1px solid rgba(255,255,255,0.06);
+            border-radius: 16px;
+            overflow: hidden;
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            margin-bottom: 3rem;
+            background: var(--ink-2);
+        }
+
+        .stat-cell {
+            padding: 2rem 1.5rem;
+            text-align: center;
+            border-right: 1px solid rgba(255,255,255,0.06);
+            transition: background 0.2s;
+            position: relative;
+        }
+
+        .stat-cell:last-child { border-right: none; }
+
+        .stat-cell:hover { background: var(--ink-3); }
+
+        .stat-num {
+            font-family: 'Cormorant Garamond', serif;
+            font-size: 2.8rem;
+            font-weight: 300;
+            color: var(--gold-2);
+            line-height: 1;
+            margin-bottom: 0.5rem;
+        }
+
+        .stat-lbl {
+            font-size: 0.63rem;
+            font-weight: 700;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: var(--txt-muted);
+        }
+
+        /* ══════════════════════════════
+           FOOTER
+        ══════════════════════════════ */
+        .footer {
+            text-align: center;
+            padding: 2rem;
+            border-top: 1px solid rgba(255,255,255,0.05);
+        }
+
+        .footer p {
+            font-size: 0.73rem;
+            color: var(--txt-muted);
+            letter-spacing: 0.03em;
+            line-height: 1.9;
+        }
+
+        .footer span { color: var(--gold); }
+
+        /* ══════════════════════════════
+           ENTRY ANIMATIONS
+        ══════════════════════════════ */
+        @keyframes fadeUp {
+            from { opacity: 0; transform: translateY(20px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+
+        .hero       { animation: fadeUp 0.6s ease 0.1s both; }
+        .actions-grid { animation: fadeUp 0.6s ease 0.25s both; }
+        .features-grid { animation: fadeUp 0.6s ease 0.35s both; }
+        .stats-band { animation: fadeUp 0.6s ease 0.45s both; }
+
+        /* ══════════════════════════════
+           RESPONSIVE
+        ══════════════════════════════ */
+        @media (max-width: 1024px) {
+            .hero { grid-template-columns: 1fr; }
+            .hero-right { flex-direction: row; flex-wrap: wrap; border-left: none; border-top: 1px solid rgba(255,255,255,0.06); }
+            .actions-grid { grid-template-columns: 1fr 1fr; }
+            .stats-band { grid-template-columns: repeat(2, 1fr); }
+            .stat-cell:nth-child(2) { border-right: none; }
+            .stat-cell:nth-child(3) { border-top: 1px solid rgba(255,255,255,0.06); }
+        }
+
+        @media (max-width: 768px) {
+            :root { --sidebar-w: 0px; }
+            .sidebar { display: none; }
+            .main { padding: 2rem 1.25rem; }
+            .hero-left { padding: 2.5rem 1.75rem; }
+            .hero-title { font-size: 2.8rem; }
+            .actions-grid { grid-template-columns: 1fr; border-radius: 12px; }
+            .features-grid { grid-template-columns: 1fr; }
+            .stats-band { grid-template-columns: repeat(2, 1fr); }
+        }
+
+        @media (max-width: 480px) {
+            .hero-title { font-size: 2.2rem; }
+            .stats-band { grid-template-columns: 1fr; }
+            .stat-cell { border-right: none; border-bottom: 1px solid rgba(255,255,255,0.06); }
+        }
+    </style>
 </head>
 <body>
-    <div class="container-fluid">
-        <!-- Navigation -->
-        <nav class="navbar">
-            <div class="navbar-container">
-                <div class="logo">
-                    <i class="fas fa-certificate"></i>
-                    <span>SecureSign</span>
-                </div>
-                <ul class="nav-menu">
-                    <li><a href="/" class="nav-link active">Accueil</a></li>
-                    <li><a href="/dashboard" class="nav-link">Tableau de Bord</a></li>
-                    <li><a href="/enroll" class="nav-link">Enrôlement</a></li>
-                    <li><a href="/verify" class="nav-link">Vérification</a></li>
-                    <li><a href="/clients" class="nav-link">Clients</a></li>
-                </ul>
+
+<!-- NAVBAR -->
+<nav class="navbar">
+    <a href="/" class="logo">
+        <div class="logo-mark"><i class="fas fa-certificate"></i></div>
+        <div class="logo-text">Secure<span>Sign</span></div>
+    </a>
+    <div class="navbar-spacer"></div>
+    <div class="status-pill">
+        <div class="pulse"></div>
+        Système opérationnel
+    </div>
+</nav>
+
+<!-- LAYOUT -->
+<div class="layout">
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+        <nav class="sidebar-nav">
+
+            <div class="sidebar-section">
+                <div class="sidebar-label">Navigation</div>
+                <a href="/"          class="nav-link active"><i class="fas fa-home"></i> Accueil</a>
+                <a href="/enroll"    class="nav-link"><i class="fas fa-user-plus"></i> Enrôlement</a>
+                <a href="/verify"    class="nav-link"><i class="fas fa-check-circle"></i> Vérification</a>
+                <a href="/clients"   class="nav-link"><i class="fas fa-users"></i> Clients</a>
             </div>
+
+            <div class="sidebar-section">
+                <div class="sidebar-label">Système</div>
+                <div class="sys-card">
+                    <div class="sys-row">
+                        <div class="sys-ico"><i class="fas fa-plug"></i></div>
+                        <span class="sys-key">Statut</span>
+                        <span class="sys-val" style="color:#5cdb95">Opérationnel</span>
+                    </div>
+                    <div class="sys-row">
+                        <div class="sys-ico"><i class="fas fa-microchip"></i></div>
+                        <span class="sys-key">Modèle</span>
+                        <span class="sys-val">ResNet50</span>
+                    </div>
+                    <div class="sys-row">
+                        <div class="sys-ico"><i class="fas fa-chart-bar"></i></div>
+                        <span class="sys-key">AUC</span>
+                        <span class="sys-val">91 %</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="sidebar-section">
+                <div class="sidebar-label">Configuration</div>
+                <div class="sys-card">
+                    <div class="sys-row">
+                        <div class="sys-ico"><i class="fas fa-crosshairs"></i></div>
+                        <span class="sys-key">Seuil</span>
+                        <span class="sys-val">76 %</span>
+                    </div>
+                    <div class="sys-row">
+                        <div class="sys-ico"><i class="fas fa-image"></i></div>
+                        <span class="sys-key">Résolution</span>
+                        <span class="sys-val">224×224</span>
+                    </div>
+                </div>
+            </div>
+
         </nav>
+    </aside>
 
-        <!-- Hero Section -->
-        <section class="hero">
-            <div class="hero-copy">
-                <span class="eyebrow">Système de validation bancaire</span>
-                <h1 class="hero-title">
-                    <i class="fas fa-shield-alt"></i>
-                    Vérifiez chaque signature avec confiance
-                </h1>
-                <p class="hero-subtitle">
-                    SecureSign transforme la vérification de signatures en un parcours clair, rapide et sécurisé pour vos opérations bancaires.
-                </p>
-                <div class="hero-buttons">
-                    <a href="/enroll" class="btn btn-primary">
-                        <i class="fas fa-user-plus"></i> Enrôler un client
-                    </a>
-                    <a href="/verify" class="btn btn-secondary">
-                        <i class="fas fa-check-circle"></i> Vérifier une signature
-                    </a>
-                </div>
-                <div class="hero-highlights">
-                    <div class="highlight-card">
-                        <i class="fas fa-bolt"></i>
-                        <div>
-                            <strong>Traitement instantané</strong>
-                            Résultat en moins de 10 secondes
-                        </div>
-                    </div>
-                    <div class="highlight-card">
-                        <i class="fas fa-lock"></i>
-                        <div>
-                            <strong>Sécurité maximale</strong>
-                            Protection des données confidentielles
-                        </div>
-                    </div>
-                    <div class="highlight-card">
-                        <i class="fas fa-chart-line"></i>
-                        <div>
-                            <strong>Analyse intelligente</strong>
-                            Basé sur un modèle IA performant
-                        </div>
-                    </div>
-                    <div class="highlight-card">
-                        <i class="fas fa-user-check"></i>
-                        <div>
-                            <strong>Expérience fluide</strong>
-                            Interface claire et accessible
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div class="hero-image">
-                <div class="hero-glow"></div>
-                <div class="signature-animation">
-                    <svg viewBox="0 0 200 100" width="200" height="100">
-                        <path d="M 10 50 Q 50 20 100 50 T 190 50" 
-                              stroke="#0066cc" stroke-width="3" fill="none" 
-                              stroke-linecap="round" class="animated-signature"/>
-                    </svg>
-                </div>
-            </div>
-        </section>
+    <!-- MAIN -->
+    <main class="main">
+        <div class="wrap">
 
-        <section class="quick-actions">
-            <div class="quick-actions-grid">
+            <!-- HERO -->
+            <section class="hero">
+                <div class="hero-left">
+                    <div class="hero-tag">
+                        <i class="fas fa-shield-alt"></i>
+                        Validation bancaire par IA
+                    </div>
+                    <h1 class="hero-title">
+                        Vérifiez chaque<br>
+                        signature avec<br>
+                        <em>confiance</em>
+                    </h1>
+                    <p class="hero-sub">
+                        SecureSign offre une vérification instantanée des signatures bancaires, basée sur un encodeur siamois ResNet50 — précis, rapide et conforme aux normes de sécurité.
+                    </p>
+                    <div class="hero-actions">
+                        <a href="/enroll" class="btn btn-gold">
+                            <i class="fas fa-user-plus"></i> Enrôler un client
+                        </a>
+                        <a href="/verify" class="btn btn-ghost">
+                            <i class="fas fa-check-circle"></i> Vérifier
+                        </a>
+                    </div>
+                </div>
+
+                <div class="hero-right">
+                    <div class="sig-card">
+                        <div class="sig-label">Analyse en cours</div>
+                        <svg viewBox="0 0 280 90" height="80">
+                            <path class="sig-path-1"
+                                d="M 12 60 C 30 25 55 70 80 45 C 105 20 120 65 148 38 C 168 18 190 58 215 40 T 268 42"
+                                stroke="#c9a84c" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+                            <path class="sig-path-2"
+                                d="M 50 70 Q 90 60 120 72"
+                                stroke="rgba(201,168,76,0.35)" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+                        </svg>
+                        <div class="sig-badge">
+                            <div class="sig-status">
+                                <i class="fas fa-check-circle"></i>
+                                Signature authentique
+                            </div>
+                            <div class="sig-score">94 %</div>
+                        </div>
+                    </div>
+                    <div class="hero-metrics">
+                        <div class="metric">
+                            <div class="metric-val">91 %</div>
+                            <div class="metric-lbl">AUC Score</div>
+                        </div>
+                        <div class="metric">
+                            <div class="metric-val">&lt; 10s</div>
+                            <div class="metric-lbl">Traitement</div>
+                        </div>
+                        <div class="metric">
+                            <div class="metric-val">76 %</div>
+                            <div class="metric-lbl">Seuil conf.</div>
+                        </div>
+                        <div class="metric">
+                            <div class="metric-val">224²</div>
+                            <div class="metric-lbl">Résolution</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ACTIONS -->
+            <div class="section-title">
+                <h2>Actions <em>rapides</em></h2>
+                <div class="title-line"></div>
+            </div>
+            <div class="actions-grid">
                 <a href="/enroll" class="action-card">
-                    <i class="fas fa-user-plus"></i>
-                    <h3>Enrôler un Client</h3>
-                    <p>Ajoutez rapidement un client et capturez ses signatures de référence.</p>
+                    <div class="ac-num">01</div>
+                    <div class="ac-icon"><i class="fas fa-user-plus"></i></div>
+                    <div class="ac-title">Enrôler un client</div>
+                    <p class="ac-desc">Ajoutez un nouveau client et capturez ses signatures de référence en quelques minutes.</p>
+                    <div class="ac-cta">Commencer <i class="fas fa-arrow-right"></i></div>
                 </a>
                 <a href="/verify" class="action-card">
-                    <i class="fas fa-check-circle"></i>
-                    <h3>Vérifier une Signature</h3>
-                    <p>Contrôlez l'authenticité d'une signature en quelques clics.</p>
+                    <div class="ac-num">02</div>
+                    <div class="ac-icon"><i class="fas fa-check-circle"></i></div>
+                    <div class="ac-title">Vérifier une signature</div>
+                    <p class="ac-desc">Contrôlez l'authenticité d'une signature grâce à notre modèle IA performant.</p>
+                    <div class="ac-cta">Commencer <i class="fas fa-arrow-right"></i></div>
                 </a>
                 <a href="/clients" class="action-card">
-                    <i class="fas fa-users"></i>
-                    <h3>Gérer les Clients</h3>
-                    <p>Consultez, recherchez et supprimez des clients en toute simplicité.</p>
+                    <div class="ac-num">03</div>
+                    <div class="ac-icon"><i class="fas fa-users"></i></div>
+                    <div class="ac-title">Gérer les clients</div>
+                    <p class="ac-desc">Consultez, recherchez et gérez l'ensemble des clients enrôlés en toute simplicité.</p>
+                    <div class="ac-cta">Ouvrir <i class="fas fa-arrow-right"></i></div>
                 </a>
             </div>
-        </section>
 
-        <!-- Features Section -->
-        <section class="features">
-            <h2>Caractéristiques Principales</h2>
+            <!-- FEATURES -->
+            <div class="section-title">
+                <h2>Carac<em>téristiques</em></h2>
+                <div class="title-line"></div>
+            </div>
             <div class="features-grid">
-                <div class="feature-card">
-                    <i class="fas fa-brain"></i>
-                    <h3>Intelligence Artificielle</h3>
-                    <p>Modèle Siamese Encoder basé sur ResNet50 pour une analyse précise</p>
+                <div class="feat">
+                    <div class="feat-ico"><i class="fas fa-brain"></i></div>
+                    <div>
+                        <h3>Intelligence artificielle</h3>
+                        <p>Modèle Siamese Encoder basé sur ResNet50 pour une analyse précise et fiable des signatures manuscrites.</p>
+                    </div>
                 </div>
-                <div class="feature-card">
-                    <i class="fas fa-user-check"></i>
-                    <h3>Enrôlement Rapide</h3>
-                    <p>Ajoutez des signatures de référence en quelques secondes</p>
+                <div class="feat">
+                    <div class="feat-ico"><i class="fas fa-bolt"></i></div>
+                    <div>
+                        <h3>Traitement rapide</h3>
+                        <p>Résultat de vérification disponible en moins de 10 secondes pour une fluidité opérationnelle optimale.</p>
+                    </div>
                 </div>
-                <div class="feature-card">
-                    <i class="fas fa-chart-line"></i>
-                    <h3>Haute Précision</h3>
-                    <p>Détectez les falsifications avec une fiabilité de 91%+</p>
+                <div class="feat">
+                    <div class="feat-ico"><i class="fas fa-chart-line"></i></div>
+                    <div>
+                        <h3>Haute précision</h3>
+                        <p>Détectez les falsifications avec une fiabilité de 91 %+ et un seuil de confiance entièrement ajustable.</p>
+                    </div>
                 </div>
-                <div class="feature-card">
-                    <i class="fas fa-lock"></i>
-                    <h3>Sécurité Bancaire</h3>
-                    <p>Conforme aux normes de sécurité bancaire internationales</p>
-                </div>
-            </div>
-        </section>
-
-        <!-- Stats Section -->
-        <section class="stats" id="stats-section">
-            <h2>État du Système</h2>
-            <div class="stats-grid">
-                <div class="stat-card">
-                    <div class="stat-number" id="stat-clients">0</div>
-                    <div class="stat-label">Clients Enrôlés</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-number" id="stat-signatures">0</div>
-                    <div class="stat-label">Signatures</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-number" id="stat-verifications">0</div>
-                    <div class="stat-label">Vérifications</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-number" id="stat-status">✓</div>
-                    <div class="stat-label">Statut Système</div>
+                <div class="feat">
+                    <div class="feat-ico"><i class="fas fa-lock"></i></div>
+                    <div>
+                        <h3>Sécurité bancaire</h3>
+                        <p>Conforme aux normes de sécurité internationales pour la protection et la confidentialité des données.</p>
+                    </div>
                 </div>
             </div>
-        </section>
 
-        <!-- Footer -->
-        <footer class="footer">
-            <p>&copy; 2026 SecureSign - Système Bancaire de Vérification de Signatures</p>
-            <p>Technologie: Siamese Encoder | ResNet50 | TensorFlow</p>
-        </footer>
-    </div>
+            <!-- STATS -->
+            <div class="stats-band">
+                <div class="stat-cell">
+                    <div class="stat-num" id="stat-clients">—</div>
+                    <div class="stat-lbl">Clients enrôlés</div>
+                </div>
+                <div class="stat-cell">
+                    <div class="stat-num" id="stat-signatures">—</div>
+                    <div class="stat-lbl">Signatures</div>
+                </div>
+                <div class="stat-cell">
+                    <div class="stat-num" id="stat-verifications">—</div>
+                    <div class="stat-lbl">Vérifications</div>
+                </div>
+                <div class="stat-cell">
+                    <div class="stat-num">✓</div>
+                    <div class="stat-lbl">Statut système</div>
+                </div>
+            </div>
 
-    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+            <!-- FOOTER -->
+            <footer class="footer">
+                <p>&copy; 2026 SecureSign &mdash; Système de Vérification de Signatures Bancaires</p>
+                <p>Technologie : <span>Siamese Encoder</span> · <span>ResNet50</span> · <span>TensorFlow</span> · <span>Keras</span></p>
+            </footer>
+
+        </div>
+    </main>
+</div>
+
+<script src="{{ url_for('static', filename='js/main.js') }}"></script>
+<script>
+    // Active sidebar link
+    document.querySelectorAll('.nav-link').forEach(link => {
+        link.classList.remove('active');
+        if (link.getAttribute('href') === window.location.pathname) {
+            link.classList.add('active');
+        }
+    });
+</script>
+
 </body>
 </html>

@@ -5,7 +5,6 @@ import os
 import sys
 import numpy as np
 
-# Suppress Keras output BEFORE any imports
 import silence_keras
 
 from datetime import datetime
@@ -13,11 +12,9 @@ from datetime import datetime
 from config import Config, config
 from core import SignatureVerificationSystem
 
-# Initialiser Flask
 app = Flask(__name__)
 CORS(app)
 
-# Configuration
 env = os.environ.get('FLASK_ENV', 'development')
 app.config.from_object(config[env])
 
@@ -25,7 +22,6 @@ print("=" * 60)
 print("STARTING SIGNATURE VERIFICATION APPLICATION")
 print("=" * 60)
 
-# Initialiser le système
 try:
     print(">> Loading verification system...")
     system = SignatureVerificationSystem()
@@ -35,15 +31,10 @@ except Exception as e:
     sys.exit(1)
 
 # ============================================================
-# UTILITAIRE JSON  ← CORRECTION PRINCIPALE
+# UTILITAIRE JSON
 # ============================================================
 
 def sanitize_for_json(obj):
-    """
-    Convertit récursivement tous les types NumPy en types Python
-    natifs afin d'éviter l'erreur :
-        TypeError: Object of type bool_ is not JSON serializable
-    """
     if isinstance(obj, dict):
         return {k: sanitize_for_json(v) for k, v in obj.items()}
     elif isinstance(obj, list):
@@ -63,19 +54,44 @@ def sanitize_for_json(obj):
 # ============================================================
 
 def allowed_file(filename):
-    """Vérifie si le fichier est autorisé"""
     return '.' in filename and \
            filename.rsplit('.', 1)[1].lower() in app.config['ALLOWED_EXTENSIONS']
 
-def get_client_or_abort(client_id):
-    """Récupère un client ou retourne une erreur"""
-    client_info = system.get_client_info(client_id)
-    if not client_info['success']:
+def get_client_or_none(client_id):
+    try:
+        client_info = system.get_client_info(client_id)
+        if not client_info.get('success'):
+            return None
+        return client_info['client']
+    except Exception as e:
+        print(f"[ERROR] get_client_or_none({client_id}): {e}")
         return None
-    return client_info['client']
+
+def error_response(message, status=400):
+    return jsonify({'success': False, 'message': message}), status
+
+def save_temp_file(file):
+    filename = secure_filename(f"temp_{datetime.now().timestamp()}_{file.filename}")
+    temp_path = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+    try:
+        os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+        file.save(temp_path)
+        if not os.path.exists(temp_path):
+            return None
+        return temp_path
+    except Exception as e:
+        print(f"[ERROR] save_temp_file: {e}")
+        return None
+
+def cleanup_temp_file(path):
+    try:
+        if path and os.path.exists(path):
+            os.remove(path)
+    except Exception as e:
+        print(f"[WARN] cleanup_temp_file({path}): {e}")
 
 # ============================================================
-# ROUTES HTML (Frontend)
+# ROUTES HTML
 # ============================================================
 
 @app.route('/')
@@ -108,45 +124,60 @@ def client_details_page(client_id):
 
 @app.route('/api/clients', methods=['POST'])
 def api_create_client():
-    """Crée un nouveau client"""
     data = request.get_json(silent=True)
-    if data is None:
+    if not data:
         data = request.form.to_dict() if request.form else {}
 
-    if not data or not all(k in data for k in ['first_name', 'last_name', 'email', 'cin']):
-        print(f"[ERROR] Missing required fields. Received: {data}")
-        return jsonify({'success': False, 'message': 'Données manquantes'}), 400
+    required_fields = ['first_name', 'last_name', 'email', 'cin']
+    missing = [f for f in required_fields if not data.get(f, '').strip()]
+    if missing:
+        return error_response(f"Champs manquants : {', '.join(missing)}")
 
-    result = system.enroll_client(
-        data['first_name'],
-        data['last_name'],
-        data['email'],
-        data['cin']
-    )
+    try:
+        result = system.enroll_client(
+            data['first_name'].strip(),
+            data['last_name'].strip(),
+            data['email'].strip(),
+            data['cin'].strip()
+        )
+        result = sanitize_for_json(result)
+        return jsonify(result), 201 if result.get('success') else 400
+    except Exception as e:
+        print(f"[ERROR] api_create_client: {e}")
+        return error_response(f"Erreur serveur : {str(e)}", 500)
 
-    result = sanitize_for_json(result)
-    return jsonify(result), 201 if result['success'] else 400
 
 @app.route('/api/clients', methods=['GET'])
 def api_list_clients():
-    """Liste tous les clients"""
-    result = system.list_clients()
-    result = sanitize_for_json(result)
-    return jsonify(result)
+    try:
+        result = system.list_clients()
+        result = sanitize_for_json(result)
+        return jsonify(result)
+    except Exception as e:
+        print(f"[ERROR] api_list_clients: {e}")
+        return error_response(f"Erreur serveur : {str(e)}", 500)
+
 
 @app.route('/api/clients/<client_id>', methods=['GET'])
 def api_get_client(client_id):
-    """Récupère les infos d'un client"""
-    result = system.get_client_info(client_id)
-    result = sanitize_for_json(result)
-    return jsonify(result), 200 if result['success'] else 404
+    try:
+        result = system.get_client_info(client_id)
+        result = sanitize_for_json(result)
+        return jsonify(result), 200 if result.get('success') else 404
+    except Exception as e:
+        print(f"[ERROR] api_get_client({client_id}): {e}")
+        return error_response(f"Erreur serveur : {str(e)}", 500)
+
 
 @app.route('/api/clients/<client_id>', methods=['DELETE'])
 def api_delete_client(client_id):
-    """Supprime un client"""
-    result = system.delete_client(client_id)
-    result = sanitize_for_json(result)
-    return jsonify(result), 200 if result['success'] else 404
+    try:
+        result = system.delete_client(client_id)
+        result = sanitize_for_json(result)
+        return jsonify(result), 200 if result.get('success') else 404
+    except Exception as e:
+        print(f"[ERROR] api_delete_client({client_id}): {e}")
+        return error_response(f"Erreur serveur : {str(e)}", 500)
 
 # ============================================================
 # API REST - SIGNATURES
@@ -154,76 +185,56 @@ def api_delete_client(client_id):
 
 @app.route('/api/clients/<client_id>/signatures', methods=['POST'])
 def api_add_signature(client_id):
-    """Ajoute une signature de référence"""
-    print("\n" + "="*60)
-    print("[ENDPOINT HIT] api_add_signature called!")
-    print(f"[DEBUG] client_id={client_id}")
-    print(f"[DEBUG] Request method: {request.method}")
-    print(f"[DEBUG] Request content-type: {request.content_type}")
-    print(f"[DEBUG] Request files: {list(request.files.keys())}")
-    print(f"[DEBUG] Request form: {list(request.form.keys())}")
+    print(f"\n[SIGNATURE] POST /api/clients/{client_id}/signatures")
 
-    # Vérifier client existe
-    if not get_client_or_abort(client_id):
-        print(f"[DEBUG] Client {client_id} not found")
-        return jsonify({'success': False, 'message': 'Client non trouvé'}), 404
+    if not get_client_or_none(client_id):
+        return error_response('Client non trouvé', 404)
 
-    print(f"[DEBUG] Client {client_id} found")
-
-    # Vérifier fichier
     if 'signature' not in request.files:
-        print("[DEBUG] No 'signature' field in request.files")
-        print(f"[DEBUG] Available fields: {list(request.files.keys())}")
-        return jsonify({'success': False, 'message': 'Aucun fichier fourni'}), 400
+        return error_response('Aucun fichier fourni')
 
     file = request.files['signature']
-    print(f"[DEBUG] File received: {file.filename}")
-
-    if file.filename == '':
-        print("[DEBUG] Filename is empty")
-        return jsonify({'success': False, 'message': 'Fichier vide'}), 400
-
+    if not file or file.filename == '':
+        return error_response('Fichier vide')
     if not allowed_file(file.filename):
-        print(f"[DEBUG] File type not allowed: {file.filename}")
-        print(f"[DEBUG] Allowed extensions: {app.config['ALLOWED_EXTENSIONS']}")
-        return jsonify({'success': False, 'message': 'Format non autorisé'}), 400
+        return error_response('Format non autorisé')
 
-    # Sauvegarder fichier temporaire
-    filename = secure_filename(f"temp_{datetime.now().timestamp()}_{file.filename}")
-    temp_path = os.path.join(app.config['UPLOAD_FOLDER'], filename)
-    print(f"[DEBUG] Saving file to: {temp_path}")
+    temp_path = save_temp_file(file)
+    if not temp_path:
+        return error_response('Erreur de sauvegarde du fichier', 500)
 
-    os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
-    file.save(temp_path)
-
-    if os.path.exists(temp_path):
-        print(f"[DEBUG] File saved successfully, size: {os.path.getsize(temp_path)} bytes")
-    else:
-        print(f"[DEBUG] ERROR: File not saved!")
-        return jsonify({'success': False, 'message': 'Erreur de sauvegarde du fichier'}), 400
-
-    print(f"[DEBUG] Calling add_reference_signature with temp_path={temp_path}")
     try:
         result = system.add_reference_signature(client_id, temp_path)
-        print(f"[DEBUG] Result: {result}")
     except Exception as e:
-        print(f"[ERROR] Exception in add_reference_signature: {str(e)}")
-        import traceback
-        traceback.print_exc()
-        result = {'success': False, 'message': f'Erreur système: {str(e)}'}
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-        return jsonify(sanitize_for_json(result)), 400
-
-    # Nettoyer fichier temporaire
-    if os.path.exists(temp_path):
-        os.remove(temp_path)
-        print(f"[DEBUG] Temp file cleaned up")
+        print(f"[ERROR] add_reference_signature: {e}")
+        result = {'success': False, 'message': f'Erreur système : {str(e)}'}
+    finally:
+        cleanup_temp_file(temp_path)
 
     result = sanitize_for_json(result)
-    status_code = 201 if result['success'] else 400
-    print(f"[DEBUG] Returning {status_code}: {result}")
-    return jsonify(result), status_code
+    return jsonify(result), 201 if result.get('success') else 400
+
+
+@app.route('/api/clients/<client_id>/signatures/<signature_id>', methods=['DELETE'])
+def api_delete_signature(client_id, signature_id):
+    try:
+        if not get_client_or_none(client_id):
+            return error_response('Client non trouvé', 404)
+
+        if hasattr(system, 'delete_reference_signature'):
+            result = system.delete_reference_signature(client_id, signature_id)
+        else:
+            success = system.db.remove_signature(client_id, signature_id)
+            result = {
+                'success': success,
+                'message': 'Signature supprimée' if success else 'Signature introuvable'
+            }
+
+        result = sanitize_for_json(result)
+        return jsonify(result), 200 if result.get('success') else 404
+    except Exception as e:
+        print(f"[ERROR] api_delete_signature: {e}")
+        return error_response(f"Erreur serveur : {str(e)}", 500)
 
 # ============================================================
 # API REST - VÉRIFICATION  ← CORRECTION PRINCIPALE
@@ -231,50 +242,95 @@ def api_add_signature(client_id):
 
 @app.route('/api/verify', methods=['POST'])
 def api_verify_signature():
-    """Vérifie une signature"""
+    print("\n[VERIFY] POST /api/verify")
 
-    # Vérifier données
     if 'client_id' not in request.form:
-        return jsonify({'success': False, 'message': 'ID client manquant'}), 400
-
+        return error_response('ID client manquant')
     if 'signature' not in request.files:
-        return jsonify({'success': False, 'message': 'Signature manquante'}), 400
+        return error_response('Signature manquante')
 
-    client_id = request.form['client_id']
-    file = request.files['signature']
+    client_id = request.form['client_id'].strip()
+    file      = request.files['signature']
 
-    # Vérifier fichier
-    if file.filename == '':
-        return jsonify({'success': False, 'message': 'Fichier vide'}), 400
-
+    if not client_id:
+        return error_response('ID client vide')
+    if not file or file.filename == '':
+        return error_response('Fichier vide')
     if not allowed_file(file.filename):
-        return jsonify({'success': False, 'message': 'Format non autorisé'}), 400
+        return error_response('Format non autorisé')
 
-    # Sauvegarder fichier temporaire
-    filename = secure_filename(f"temp_{datetime.now().timestamp()}_{file.filename}")
-    temp_path = os.path.join(app.config['UPLOAD_FOLDER'], filename)
-    os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
-    file.save(temp_path)
+    client = get_client_or_none(client_id)
+    if not client:
+        return error_response('Client non trouvé', 404)
+
+    if (client.get('signatures_count') or 0) == 0:
+        return error_response(
+            'Ce client n\'a aucune signature de référence. '
+            'Veuillez d\'abord enrôler ses signatures.'
+        )
+
+    temp_path = save_temp_file(file)
+    if not temp_path:
+        return error_response('Erreur de sauvegarde du fichier', 500)
 
     try:
-        # Vérifier signature
-        result = system.verify_signature(client_id, temp_path)
+        raw = system.verify_signature(client_id, temp_path)
+        print(f"[VERIFY] Raw result from core: {raw}")
     except Exception as e:
-        print(f"[ERROR] verify_signature exception: {e}")
-        import traceback
-        traceback.print_exc()
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-        return jsonify({'success': False, 'message': f'Erreur système: {str(e)}'}), 500
+        print(f"[ERROR] verify_signature: {e}")
+        import traceback; traceback.print_exc()
+        raw = {'success': False, 'message': f'Erreur système : {str(e)}'}
     finally:
-        # Nettoyer fichier temporaire dans tous les cas
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
+        cleanup_temp_file(temp_path)
 
-    # ✅ CORRECTION : convertir tous les types NumPy avant jsonify
-    result = sanitize_for_json(result)
+    if not raw.get('success'):
+        return jsonify(sanitize_for_json(raw)), 400
 
-    return jsonify(result), 200 if result['success'] else 400
+    # ✅ CORRECTION PRINCIPALE
+    # core.py retourne : authenticated, score, num_comparisons
+    # verify.js attend  : is_authentic, similarity_score, comparisons_count
+    # On normalise ici pour que le frontend reçoive toujours les bons champs.
+    result = {
+        'success':          True,
+        'client_id':        raw.get('client_id', client_id),
+        'client_name':      raw.get('client_name', ''),
+        'verdict':          raw.get('verdict', ''),
+
+        # ✅ Champs normalisés pour verify.js
+        'is_authentic':     bool(raw.get('authenticated', False)),
+        'similarity_score': float(raw.get('score', 0.0)),
+        'threshold':        float(raw.get('threshold', 0.5)),
+        'comparisons_count': int(raw.get('num_comparisons', 0)),
+
+        # Champs bonus pour les détails
+        'score_min':        float(raw.get('score_min', 0.0)),
+        'score_max':        float(raw.get('score_max', 0.0)),
+        'scores_detail':    raw.get('scores_detail', []),
+        'confidence':       _compute_confidence(
+                                float(raw.get('score', 0.0)),
+                                float(raw.get('threshold', 0.5))
+                            ),
+        'timestamp':        raw.get('timestamp', datetime.now().isoformat()),
+    }
+
+    print(f"[VERIFY] Normalized response → is_authentic={result['is_authentic']}, "
+          f"similarity_score={result['similarity_score']:.4f}, "
+          f"threshold={result['threshold']:.4f}")
+
+    return jsonify(sanitize_for_json(result)), 200
+
+
+def _compute_confidence(score: float, threshold: float) -> str:
+    """Calcule un niveau de confiance textuel basé sur l'écart au seuil."""
+    gap = abs(score - threshold)
+    if gap >= 0.15:
+        return 'Très élevée'
+    elif gap >= 0.08:
+        return 'Élevée'
+    elif gap >= 0.03:
+        return 'Moyenne'
+    else:
+        return 'Faible'
 
 # ============================================================
 # API REST - STATISTIQUES
@@ -282,10 +338,25 @@ def api_verify_signature():
 
 @app.route('/api/statistics', methods=['GET'])
 def api_get_statistics():
-    """Récupère les statistiques"""
-    result = system.get_statistics()
-    result = sanitize_for_json(result)
-    return jsonify(result)
+    try:
+        result = system.get_statistics()
+        result = sanitize_for_json(result)
+        return jsonify(result)
+    except Exception as e:
+        print(f"[ERROR] api_get_statistics: {e}")
+        return error_response(f"Erreur serveur : {str(e)}", 500)
+
+# ============================================================
+# API REST - HEALTH CHECK
+# ============================================================
+
+@app.route('/api/health', methods=['GET'])
+def api_health():
+    return jsonify({
+        'success': True,
+        'status': 'OPERATIONAL',
+        'timestamp': datetime.now().isoformat()
+    })
 
 # ============================================================
 # GESTION ERREURS
@@ -293,15 +364,21 @@ def api_get_statistics():
 
 @app.errorhandler(404)
 def not_found(error):
-    return jsonify({'error': 'Resource not found'}), 404
+    if request.path.startswith('/api/'):
+        return jsonify({'success': False, 'error': 'Ressource introuvable'}), 404
+    return render_template('index.html'), 404
 
 @app.errorhandler(500)
 def internal_error(error):
-    return jsonify({'error': 'Internal server error'}), 500
+    return jsonify({'success': False, 'error': 'Erreur interne du serveur'}), 500
 
 @app.errorhandler(413)
 def request_entity_too_large(error):
-    return jsonify({'error': 'File too large'}), 413
+    return jsonify({'success': False, 'error': 'Fichier trop volumineux'}), 413
+
+@app.errorhandler(405)
+def method_not_allowed(error):
+    return jsonify({'success': False, 'error': 'Méthode non autorisée'}), 405
 
 # ============================================================
 # RUN
@@ -314,7 +391,8 @@ if __name__ == '__main__':
     ====================================================
     |  BANKING APPLICATION - SIGNATURE VERIFICATION   |
     |                                                  |
-    |  Web Interface: http://localhost:5000           |
+    |  Web Interface : http://localhost:5000           |
+    |  API Health    : http://localhost:5000/api/health|
     |                                                  |
     |  Siamese Encoder Verification System            |
     ====================================================
@@ -323,6 +401,6 @@ if __name__ == '__main__':
     app.run(
         host='0.0.0.0',
         port=5000,
-        debug=app.config['DEBUG'],
+        debug=app.config.get('DEBUG', False),
         threaded=True
     )

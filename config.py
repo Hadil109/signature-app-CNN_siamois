@@ -17,7 +17,7 @@ class Config:
     EMBEDDING_DIM = 128
     
     # Verification
-    THRESHOLD = 0.74
+    THRESHOLD = 0.76
     MIN_REF_SIGNATURES = 2
     MAX_REF_SIGNATURES = 5
     

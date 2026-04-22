@@ -1,367 +1,416 @@
 /* ============================================================
-   PAGE GESTION CLIENTS
+   CLIENTS.JS — Version finale stable
+   Compatible avec l'API Flask /api/clients
    ============================================================ */
 
+// URL de base de l’API (à adapter si votre backend utilise un préfixe différent)
+const API_BASE = (() => {
+    if (typeof window !== 'undefined' && window.API_URL) return window.API_URL;
+    // Supposons que votre serveur Flask tourne sur le même origin
+    return window.location.origin + '/api';
+})();
+
+console.log('🔧 API_BASE =', API_BASE);
+
 let allClients = [];
-let clientToDelete = null;
-const API_URL = window.API_URL || (window.location.origin + '/api');
+let clientToDelete = null;   // { id, name }
+let clientToEdit = null;
 
-document.addEventListener('DOMContentLoaded', () => {
-    setupClientsPage();
-});
-
-function setupClientsPage() {
-    loadClients();
-    
-    const searchInput = document.getElementById('search-input');
-    if (searchInput) {
-        searchInput.addEventListener('input', filterClients);
-    }
-    
-    const searchBtn = document.getElementById('search-btn');
-    if (searchBtn) {
-        searchBtn.addEventListener('click', () => filterClients());
-    }
-    
-    // Modal
-    const modalClose = document.getElementById('modal-close');
-    if (modalClose) {
-        modalClose.addEventListener('click', closeModal);
-    }
-    
-    const cancelDelete = document.getElementById('cancel-delete');
-    if (cancelDelete) {
-        cancelDelete.addEventListener('click', closeDeleteModal);
-    }
-    
-    const confirmDelete = document.getElementById('confirm-delete');
-    if (confirmDelete) {
-        confirmDelete.addEventListener('click', confirmClientDelete);
+// ---------- Utilitaires d'affichage ----------
+function showSuccess(message) {
+    const el = document.getElementById('success-msg');
+    if (el) {
+        const span = el.querySelector('span');
+        if (span) span.textContent = message;
+        el.style.display = 'flex';
+        setTimeout(() => el.style.display = 'none', 4000);
     }
 }
 
-async function loadClients() {
-    showLoader('Chargement des clients...');
-    
+function showError(message) {
+    const el = document.getElementById('error-msg');
+    if (el) {
+        const span = el.querySelector('span');
+        if (span) span.textContent = message;
+        el.style.display = 'flex';
+        setTimeout(() => el.style.display = 'none', 5000);
+    }
+    console.error('❌', message);
+}
+
+function showLoader(msg = 'Chargement...') {
+    let loader = document.getElementById('loading-overlay');
+    if (!loader) {
+        loader = document.createElement('div');
+        loader.id = 'loading-overlay';
+        loader.innerHTML = '<div class="spinner"></div><p id="loader-msg"></p>';
+        document.body.appendChild(loader);
+    }
+    const p = document.getElementById('loader-msg');
+    if (p) p.textContent = msg;
+    loader.style.display = 'flex';
+}
+
+function hideLoader() {
+    const loader = document.getElementById('loading-overlay');
+    if (loader) loader.style.display = 'none';
+}
+
+function formatDate(dateStr) {
+    if (!dateStr) return '—';
     try {
-        const response = await fetch(`${API_URL}/clients`);
-        const data = await response.json();
-        hideLoader();
-        
-        if (data.success) {
-            allClients = data.clients;
-            displayClients(allClients);
-        } else {
-            showNotification('Erreur chargement clients', 'error');
-        }
-    } catch (error) {
-        hideLoader();
-        console.error('Erreur:', error);
-        showNotification('Erreur lors du chargement', 'error');
+        return new Date(dateStr).toLocaleDateString('fr-FR', {
+            year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit'
+        });
+    } catch(e) {
+        return dateStr;
     }
 }
 
+function escapeHtml(str) {
+    if (!str) return '';
+    return str.replace(/[&<>]/g, function(m) {
+        if (m === '&') return '&amp;';
+        if (m === '<') return '&lt;';
+        if (m === '>') return '&gt;';
+        return m;
+    });
+}
+
+function getInitials(name) {
+    if (!name) return '??';
+    return name.split(' ').map(w => w[0] || '').join('').toUpperCase().slice(0,2);
+}
+
+// ---------- Affichage du tableau ----------
 function displayClients(clients) {
     const tbody = document.getElementById('clients-tbody');
     const emptyState = document.getElementById('empty-state');
-    const totalClients = document.getElementById('total-clients');
-    
-    totalClients.textContent = clients.length;
-    
-    if (clients.length === 0) {
-        tbody.innerHTML = '';
-        emptyState.style.display = 'flex';
+
+    if (!tbody) {
+        console.error('❌ #clients-tbody introuvable');
         return;
     }
-    
-    emptyState.style.display = 'none';
+
+    if (!clients || clients.length === 0) {
+        tbody.innerHTML = '';
+        if (emptyState) emptyState.style.display = 'block';
+        return;
+    }
+
+    if (emptyState) emptyState.style.display = 'none';
     tbody.innerHTML = '';
-    
+
     clients.forEach(client => {
+        const id = client.id || client._id;
+        const name = client.name || `${client.first_name || ''} ${client.last_name || ''}`.trim() || 'Sans nom';
+        const email = client.email || '—';
+        const cin = client.cin || '—';
+        const sigs = client.signatures_count ?? 0;
+        const verifs = client.verifications_count ?? 0;
+        const status = client.status || 'active';
+        const createdAt = client.created_at || client.createdAt || client.date_joined;
+
+        let pillClass = 'pill-active';
+        let pillLabel = 'Actif';
+        if (status === 'pending') {
+            pillClass = 'pill-pending';
+            pillLabel = 'En attente';
+        } else if (status === 'inactive') {
+            pillClass = 'pill-inactive';
+            pillLabel = 'Inactif';
+        }
+
         const row = document.createElement('tr');
         row.innerHTML = `
-            <td><strong>${client.name}</strong></td>
-            <td>${client.email}</td>
-            <td>${client.cin}</td>
             <td>
-                <span class="badge badge-primary">${client.signatures_count}</span>
+                <div class="client-cell">
+                    <div class="client-avatar">${getInitials(name)}</div>
+                    <div>
+                        <div class="client-name">${escapeHtml(name)}</div>
+                        <div class="client-id">${escapeHtml(id)}</div>
+                    </div>
+                </div>
             </td>
+            <td>${escapeHtml(email)}</td>
+            <td>${escapeHtml(cin)}</td>
+            <td><span class="sig-count"><i class="fas fa-pen-nib"></i> ${sigs}</span></td>
+            <td>${verifs}</td>
+            <td><span class="pill ${pillClass}">${pillLabel}</span></td>
+            <td>${formatDate(createdAt)}</td>
             <td>
-                <span class="badge badge-info">${client.verifications_count}</span>
-            </td>
-            <td>
-                <span class="badge ${client.status === 'active' ? 'badge-success' : 'badge-warning'}">
-                    ${client.status}
-                </span>
-            </td>
-            <td>${formatDate(client.created_at)}</td>
-            <td>
-                <button onclick="viewClientDetails('${client.id}')" class="btn-action" title="Voir détails">
-                    <i class="fas fa-eye"></i>
-                </button>
-                <button onclick="deleteClientPrompt('${client.id}', '${client.name}')" class="btn-action btn-danger" title="Supprimer">
-                    <i class="fas fa-trash"></i>
-                </button>
+                <div class="actions-cell">
+                    <button class="btn btn-outline btn-sm" onclick="viewClientDetails('${id}')" title="Détails">
+                        <i class="fas fa-eye"></i>
+                    </button>
+                    <button class="btn btn-secondary btn-sm" onclick="openEditClientModal('${id}')" title="Modifier">
+                        <i class="fas fa-edit"></i>
+                    </button>
+                    <button class="btn btn-danger btn-sm" onclick="deleteClientPrompt('${id}', '${escapeHtml(name).replace(/'/g, "\\'")}')" title="Supprimer">
+                        <i class="fas fa-trash"></i>
+                    </button>
+                </div>
             </td>
         `;
         tbody.appendChild(row);
     });
 }
 
+// ---------- Chargement des clients ----------
+async function loadClients() {
+    showLoader('Chargement des clients...');
+    try {
+        const response = await fetch(`${API_BASE}/clients`);
+        console.log('📡 GET /clients - Status:', response.status);
+        const data = await response.json();
+        console.log('📦 Données reçues:', data);
+        hideLoader();
+
+        if (data.success && Array.isArray(data.clients)) {
+            allClients = data.clients;
+            displayClients(allClients);
+        } else {
+            console.warn('Format inattendu:', data);
+            showError('Erreur de format des données.');
+            displayClients([]);
+        }
+    } catch (error) {
+        hideLoader();
+        console.error('❌ Erreur chargement:', error);
+        showError(`Erreur réseau : ${error.message}`);
+        displayClients([]);
+    }
+}
+
+// ---------- Filtre ----------
 function filterClients() {
-    const searchTerm = document.getElementById('search-input').value.toLowerCase();
-    
-    const filtered = allClients.filter(client => 
-        client.name.toLowerCase().includes(searchTerm) ||
-        client.email.toLowerCase().includes(searchTerm) ||
-        client.cin.toLowerCase().includes(searchTerm)
-    );
-    
+    const term = (document.getElementById('search-input')?.value || '').toLowerCase().trim();
+    if (!term) {
+        displayClients(allClients);
+        return;
+    }
+    const filtered = allClients.filter(c => {
+        const name = (c.name || `${c.first_name} ${c.last_name}`).toLowerCase();
+        const email = (c.email || '').toLowerCase();
+        const cin = (c.cin || '').toLowerCase();
+        return name.includes(term) || email.includes(term) || cin.includes(term);
+    });
     displayClients(filtered);
 }
 
+// ---------- Détails client ----------
 async function viewClientDetails(clientId) {
     try {
-        const response = await fetch(`${API_URL}/clients/${clientId}`);
+        showLoader('Chargement des détails...');
+        const response = await fetch(`${API_BASE}/clients/${clientId}`);
         const data = await response.json();
-        
-        if (data.success) {
-            const client = data.client;
-            const modal = document.getElementById('client-modal');
-            const modalBody = document.getElementById('modal-body');
-            
-            let sigsHTML = '';
-            if (client.signatures && client.signatures.length > 0) {
-                sigsHTML = '<ul>';
-                client.signatures.forEach((sig, idx) => {
-                    sigsHTML += `<li>Signature ${idx + 1}: ${formatDate(sig.added_at)}</li>`;
-                });
-                sigsHTML += '</ul>';
-            } else {
-                sigsHTML = '<p style="color: #6c757d;">Aucune signature</p>';
-            }
-            
-            modalBody.innerHTML = `
-                <div class="client-detail-content">
-                    <div class="detail-row">
-                        <span class="detail-label">ID</span>
-                        <span class="detail-value">${client.id}</span>
-                    </div>
-                    <div class="detail-row">
-                        <span class="detail-label">Nom Complet</span>
-                        <span class="detail-value">${client.first_name} ${client.last_name}</span>
-                    </div>
-                    <div class="detail-row">
-                        <span class="detail-label">Email</span>
-                        <span class="detail-value">${client.email}</span>
-                    </div>
-                    <div class="detail-row">
-                        <span class="detail-label">CIN</span>
-                        <span class="detail-value">${client.cin}</span>
-                    </div>
-                    <div class="detail-row">
-                        <span class="detail-label">Statut</span>
-                        <span class="detail-value">${client.status}</span>
-                    </div>
-                    <div class="detail-row">
-                        <span class="detail-label">Vérifications</span>
-                        <span class="detail-value">${client.verifications_count}</span>
-                    </div>
-                    <div class="detail-row">
-                        <span class="detail-label">Authentifiées</span>
-                        <span class="detail-value">${client.authentications_count}</span>
-                    </div>
-                    <div class="detail-row">
-                        <span class="detail-label">Rejetées</span>
-                        <span class="detail-value">${client.rejections_count}</span>
-                    </div>
-                    <div class="detail-row">
-                        <span class="detail-label">Signatures de Référence (${client.signatures_count})</span>
-                        ${sigsHTML}
-                    </div>
-                </div>
-            `;
-            
-            modal.classList.add('show');
+        hideLoader();
+
+        if (!data.success) {
+            showError(data.message || 'Erreur chargement détails');
+            return;
         }
+
+        const client = data.client;
+        const name = client.name || `${client.first_name} ${client.last_name}`;
+        const modalBody = document.getElementById('modal-body');
+        if (!modalBody) return;
+
+        let sigsHtml = '<div class="signature-list"><p>Aucune signature</p></div>';
+        if (client.signatures && client.signatures.length) {
+            sigsHtml = `<div class="signature-list">
+                ${client.signatures.map((sig, i) => `
+                    <div class="signature-item">
+                        <span><i class="fas fa-pen-nib"></i> Signature ${i+1}</span>
+                        <span>${formatDate(sig.added_at || sig.created_at)}</span>
+                    </div>
+                `).join('')}
+            </div>`;
+        }
+
+        modalBody.innerHTML = `
+            <div class="info-grid">
+                <div class="info-item"><div class="info-label">ID</div><div class="info-value">${escapeHtml(client.id || client._id)}</div></div>
+                <div class="info-item"><div class="info-label">Statut</div><div class="info-value"><span class="pill ${client.status === 'active' ? 'pill-active' : 'pill-inactive'}">${client.status === 'active' ? 'Actif' : 'Inactif'}</span></div></div>
+                <div class="info-item"><div class="info-label">Email</div><div class="info-value">${escapeHtml(client.email || '—')}</div></div>
+                <div class="info-item"><div class="info-label">CIN</div><div class="info-value">${escapeHtml(client.cin || '—')}</div></div>
+                <div class="info-item"><div class="info-label">Signatures</div><div class="info-value">${client.signatures_count ?? 0}</div></div>
+                <div class="info-item"><div class="info-label">Vérifications</div><div class="info-value">${client.verifications_count ?? 0}</div></div>
+                <div class="info-item"><div class="info-label">Authentifiées</div><div class="info-value" style="color:#5cdb95;">${client.authentications_count ?? 0}</div></div>
+                <div class="info-item"><div class="info-label">Rejetées</div><div class="info-value" style="color:#f87171;">${client.rejections_count ?? 0}</div></div>
+            </div>
+            <div><div class="info-label">Signatures de référence</div>${sigsHtml}</div>
+        `;
+
+        document.getElementById('client-modal')?.classList.add('open');
     } catch (error) {
-        console.error('Erreur:', error);
-        showNotification('Erreur chargement détails', 'error');
+        hideLoader();
+        console.error('viewClientDetails error:', error);
+        showError('Erreur réseau lors du chargement des détails');
     }
 }
 
-function closeModal() {
-    const modal = document.getElementById('client-modal');
-    modal.classList.remove('show');
+function closeClientModal() {
+    document.getElementById('client-modal')?.classList.remove('open');
 }
 
+// ---------- SUPPRESSION CLIENT (CORRIGÉE) ----------
 function deleteClientPrompt(clientId, clientName) {
-    clientToDelete = { id: clientId, name: clientName };
-    
-    const deleteModal = document.getElementById('delete-modal');
-    deleteModal.classList.add('show');
+    if (!clientId) {
+        showError('Identifiant client invalide');
+        return;
+    }
+    // Stocker l'objet client à supprimer
+    clientToDelete = { id: String(clientId), name: clientName };
+    const msgP = document.querySelector('#delete-modal .modal-body p');
+    if (msgP) {
+        msgP.innerHTML = `Êtes-vous sûr de vouloir supprimer <strong>${escapeHtml(clientName)}</strong> ? Cette action est irréversible et supprimera toutes ses signatures.`;
+    }
+    document.getElementById('delete-modal')?.classList.add('open');
 }
 
 function closeDeleteModal() {
-    const deleteModal = document.getElementById('delete-modal');
-    deleteModal.classList.remove('show');
-    clientToDelete = null;
+    document.getElementById('delete-modal')?.classList.remove('open');
+    // Ne pas réinitialiser clientToDelete ici, car confirmDelete va le faire après traitement
+    // On évite de perdre la référence avant la confirmation.
 }
 
 async function confirmClientDelete() {
-    if (!clientToDelete) return;
-    
-    showLoader('Suppression en cours...');
+    // Vérification stricte
+    if (!clientToDelete || !clientToDelete.id) {
+        showError('Aucun client sélectionné pour la suppression. Veuillez réessayer.');
+        console.error('❌ clientToDelete est null ou invalide', clientToDelete);
+        closeDeleteModal();
+        return;
+    }
+
+    // Fermer la modale immédiatement pour éviter double clic
     closeDeleteModal();
-    
+    showLoader('Suppression en cours...');
+
     try {
-        console.log(`[DELETE] Suppression du client: ${clientToDelete.id}`);
-        const response = await fetch(`${API_URL}/clients/${clientToDelete.id}`, {
-            method: 'DELETE'
-        });
-        
-        console.log(`[DELETE] Response status: ${response.status}`);
-        const data = await response.json();
-        console.log(`[DELETE] Response data:`, data);
-        
+        const url = `${API_BASE}/clients/${clientToDelete.id}`;
+        console.log('🗑️ DELETE →', url);
+        const response = await fetch(url, { method: 'DELETE' });
+        console.log('📡 Statut HTTP:', response.status);
+
+        let data;
+        try {
+            data = await response.json();
+        } catch(e) {
+            console.error('Erreur parsing JSON:', e);
+            data = { success: false, message: 'Réponse serveur invalide' };
+        }
+        console.log('📦 Réponse JSON:', data);
         hideLoader();
-        
-        if (data.success) {
-            console.log('[DELETE] Suppression réussie');
-            showNotification(data.message, 'success');
-            setTimeout(() => loadClients(), 500);
+
+        if (response.ok && data.success === true) {
+            showSuccess(data.message || 'Client supprimé avec succès');
+            // Recharger la liste des clients
+            await loadClients();
         } else {
-            console.error('[DELETE] Suppression échouée:', data.message);
-            showNotification(data.message || 'Erreur lors de la suppression', 'error');
+            const msg = data.message || `Erreur HTTP ${response.status} - Impossible de supprimer le client`;
+            showError(msg);
         }
     } catch (error) {
         hideLoader();
-        console.error('[DELETE] Exception:', error);
-        showNotification(`Erreur: ${error.message}`, 'error');
+        console.error('❌ Erreur lors du fetch DELETE :', error);
+        showError(`Erreur réseau : ${error.message}. Vérifiez la console et l'URL de l'API.`);
+    } finally {
+        // Nettoyer la variable après tentative, qu'elle ait réussi ou échoué
+        clientToDelete = null;
     }
 }
 
-// CSS
-const style = document.createElement('style');
-style.textContent = `
-    .search-card {
-        margin-bottom: 2rem;
+// ---------- Édition client ----------
+function openEditClientModal(clientId) {
+    const client = allClients.find(c => (c.id || c._id) === clientId);
+    if (!client) {
+        showError('Client non trouvé');
+        return;
     }
-    
-    .search-container {
-        display: flex;
-        gap: 1rem;
-        padding: 1.5rem;
-    }
-    
-    .search-input {
-        flex: 1;
-        padding: 0.75rem 1rem;
-        border: 1px solid #dee2e6;
-        border-radius: 8px;
-        font-size: 1rem;
-    }
-    
-    .search-input:focus {
-        outline: none;
-        border-color: #0066cc;
-        box-shadow: 0 0 0 3px rgba(0, 102, 204, 0.1);
-    }
-    
-    .btn-action {
-        background: none;
-        border: none;
-        color: #0066cc;
-        cursor: pointer;
-        font-size: 1rem;
-        padding: 0.5rem;
-        transition: all 0.3s ease;
-        margin: 0 0.25rem;
-    }
-    
-    .btn-action:hover {
-        color: #0052a3;
-        transform: scale(1.1);
-    }
-    
-    .btn-action.btn-danger {
-        color: #dc3545;
-    }
-    
-    .btn-action.btn-danger:hover {
-        color: #c82333;
-    }
-    
-    .empty-state {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: 3rem;
-        text-align: center;
-    }
-    
-    .empty-state i {
-        font-size: 3rem;
-        color: #6c757d;
-        margin-bottom: 1rem;
-    }
-    
-    .empty-state h3 {
-        color: #212529;
-    }
-    
-    .empty-state p {
-        color: #6c757d;
-        margin-bottom: 1rem;
-    }
-    
-    .modal {
-        display: none;
-    }
-    
-    .modal.show {
-        display: flex !important;
-    }
-    
-    .modal-danger {
-        max-width: 400px;
-    }
-    
-    .client-detail-content {
-        display: flex;
-        flex-direction: column;
-        gap: 1rem;
-    }
-    
-    .detail-row {
-        padding: 1rem;
-        background: #f5f7fa;
-        border-radius: 8px;
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-    }
-    
-    .detail-label {
-        font-weight: 600;
-        color: #6c757d;
-    }
-    
-    .detail-value {
-        color: #212529;
-        font-weight: 500;
-    }
-    
-    .detail-row ul {
-        margin: 0;
-        padding-left: 1.5rem;
-    }
-    
-    .detail-row li {
-        margin-bottom: 0.5rem;
-    }
-`;
-document.head.appendChild(style);
+    clientToEdit = clientId;
+    const name = client.name || `${client.first_name || ''} ${client.last_name || ''}`.trim();
+    document.getElementById('edit-name').value = name;
+    document.getElementById('edit-email').value = client.email || '';
+    document.getElementById('edit-modal')?.classList.add('open');
+}
 
-console.log('✓ Clients.js chargé');
+function closeEditModal() {
+    document.getElementById('edit-modal')?.classList.remove('open');
+    document.getElementById('edit-form')?.reset();
+    clientToEdit = null;
+}
+
+async function saveClientEdits() {
+    if (!clientToEdit) return;
+    const name = document.getElementById('edit-name').value.trim();
+    const email = document.getElementById('edit-email').value.trim();
+    if (!name || !email) {
+        showError('Le nom et l\'email sont requis');
+        return;
+    }
+    closeEditModal();
+    showLoader('Enregistrement...');
+    try {
+        const response = await fetch(`${API_BASE}/clients/${clientToEdit}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, email })
+        });
+        const data = await response.json();
+        hideLoader();
+        if (data.success) {
+            showSuccess(data.message || 'Client modifié avec succès');
+            loadClients();
+        } else {
+            showError(data.message || 'Erreur lors de la modification');
+        }
+    } catch (error) {
+        hideLoader();
+        console.error('Edit error:', error);
+        showError('Erreur réseau lors de la modification');
+    }
+}
+
+// ---------- Initialisation au chargement de la page ----------
+document.addEventListener('DOMContentLoaded', () => {
+    console.log('✅ clients.js chargé et prêt');
+    loadClients();
+
+    // Recherche
+    const searchInput = document.getElementById('search-input');
+    if (searchInput) searchInput.addEventListener('input', filterClients);
+    const searchBtn = document.getElementById('search-btn');
+    if (searchBtn) searchBtn.addEventListener('click', filterClients);
+
+    // Fermeture modale détails
+    document.getElementById('modal-close')?.addEventListener('click', closeClientModal);
+    document.getElementById('modal-close-btn')?.addEventListener('click', closeClientModal);
+
+    // Fermeture modale suppression
+    document.getElementById('cancel-delete')?.addEventListener('click', closeDeleteModal);
+    document.getElementById('confirm-delete')?.addEventListener('click', confirmClientDelete);
+
+    // Fermeture modale édition
+    document.getElementById('edit-modal-close')?.addEventListener('click', closeEditModal);
+    document.getElementById('edit-modal-cancel')?.addEventListener('click', closeEditModal);
+    document.getElementById('edit-modal-save')?.addEventListener('click', saveClientEdits);
+
+    // Fermeture des modales en cliquant sur le fond
+    const modals = ['client-modal', 'delete-modal', 'edit-modal'];
+    modals.forEach(id => {
+        const modal = document.getElementById(id);
+        if (modal) {
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) modal.classList.remove('open');
+            });
+        }
+    });
+});
+
+// Exposer les fonctions nécessaires dans le scope global pour les onclick
+window.viewClientDetails = viewClientDetails;
+window.openEditClientModal = openEditClientModal;
+window.deleteClientPrompt = deleteClientPrompt;

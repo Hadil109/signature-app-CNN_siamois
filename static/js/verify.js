@@ -1,483 +1,431 @@
 /* ============================================================
-   PAGE VÉRIFICATION - VERSION CORRIGÉE
+   PAGE VÉRIFICATION — VERSION CORRIGÉE
    ============================================================ */
 
+const VERIFY_API_URL = window.API_URL || (window.location.origin + '/api');
+
+let selectedVerifyFile = null;
+
 // ============================================================
-// FONCTIONS DE FALLBACK (sécurité si main.js ne les expose pas)
+// UTILITAIRES
 // ============================================================
-function showLoader(msg) {
+function _vf_showLoader() {
     const overlay = document.getElementById('loading-overlay');
-    if (overlay) {
-        overlay.style.display = 'flex';
-        const p = overlay.querySelector('p');
-        if (p && msg) p.textContent = msg;
-    }
+    if (overlay) overlay.style.display = 'flex';
 }
 
-function hideLoader() {
+function _vf_hideLoader() {
     const overlay = document.getElementById('loading-overlay');
     if (overlay) overlay.style.display = 'none';
 }
 
-function showNotification(msg, type) {
-    // Utilise la fonction de main.js si disponible, sinon fallback visuel
-    if (typeof window.showToast === 'function') {
-        window.showToast(msg, type);
-        return;
+function _vf_showError(message) {
+    const errEl = document.getElementById('error-msg');
+    if (errEl) {
+        errEl.textContent = message;
+        errEl.style.display = 'block';
+        setTimeout(() => { errEl.style.display = 'none'; }, 5000);
     }
-    const color = type === 'error' ? '#dc3545' : '#28a745';
-    const toast = document.createElement('div');
-    toast.textContent = msg;
-    toast.style.cssText = `
-        position: fixed; top: 20px; right: 20px; z-index: 9999;
-        background: ${color}; color: white; padding: 1rem 1.5rem;
-        border-radius: 8px; font-size: 0.95rem; box-shadow: 0 4px 12px rgba(0,0,0,0.2);
-        animation: slideIn 0.3s ease;
-    `;
-    document.body.appendChild(toast);
-    setTimeout(() => toast.remove(), 4000);
 }
 
-function isValidFile(file) {
-    const maxSize = 5 * 1024 * 1024; // 5MB
-    const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/bmp'];
-    const allowedExts = ['.png', '.jpg', '.jpeg', '.gif', '.bmp'];
-    const ext = file.name.toLowerCase().slice(file.name.lastIndexOf('.'));
-
-    if (!allowedTypes.includes(file.type) && !allowedExts.includes(ext)) {
-        showNotification('Format non supporté. Utilisez PNG, JPG, GIF ou BMP.', 'error');
+function _vf_isValidFile(file) {
+    const validExtensions = ['png', 'jpg', 'jpeg', 'gif', 'bmp'];
+    const maxSize = 5 * 1024 * 1024;
+    const extension = file.name.split('.').pop().toLowerCase();
+    if (!validExtensions.includes(extension)) {
+        _vf_showError('Format non autorisé (PNG, JPG, GIF, BMP uniquement)');
         return false;
     }
     if (file.size > maxSize) {
-        showNotification('Fichier trop volumineux. Maximum 5MB.', 'error');
+        _vf_showError('Fichier trop volumineux (maximum 5 MB)');
         return false;
     }
     return true;
 }
 
-function formatScore(score) {
-    // score est entre 0 et 1, on affiche en pourcentage avec 1 décimale
-    return (score * 100).toFixed(1);
-}
-
-function validateEmail(email) {
-    const regex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    return regex.test(email);
-}
-
-// ============================================================
-// VARIABLE GLOBALE
-// ============================================================
-let selectedClientId = null;
-
-// URL de l'API - à adapter selon votre configuration
-const API_URL = window.API_URL || (window.location.origin + '/api');
-
 // ============================================================
 // INITIALISATION
 // ============================================================
 document.addEventListener('DOMContentLoaded', () => {
-    setupVerification();
+    console.log('[VERIFY] DOMContentLoaded');
+    loadClientsForVerify();
+    setupClientSelect();
+    setupFileInput();
+    setupForm();
+
+    const newVerifyBtn = document.getElementById('new-verify-btn');
+    if (newVerifyBtn) newVerifyBtn.addEventListener('click', resetVerifyForm);
 });
 
-function setupVerification() {
-    loadClientsList();
+// ============================================================
+// CHARGEMENT CLIENTS
+// ============================================================
+async function loadClientsForVerify() {
+    const selectEl = document.getElementById('client-select');
+    if (!selectEl) return;
 
-    // Client select
-    const clientSelect = document.getElementById('client-select');
-    if (clientSelect) {
-        clientSelect.addEventListener('change', onClientSelected);
+    selectEl.innerHTML = '<option value="">Chargement...</option>';
+    selectEl.disabled = true;
+
+    try {
+        const response = await fetch(`${VERIFY_API_URL}/clients`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+
+        selectEl.innerHTML = '<option value="">— Sélectionnez un client —</option>';
+        selectEl.disabled = false;
+
+        if (data.success && data.clients && data.clients.length > 0) {
+            data.clients.forEach(client => {
+                const option = document.createElement('option');
+                option.value = client.id;
+                const name = client.name || `${client.first_name} ${client.last_name}`;
+                const sigs = client.signatures_count ?? 0;
+                option.textContent = `${name} — ${client.cin || client.email}`;
+
+                option.dataset.name  = name;
+                option.dataset.email = client.email || '';
+                option.dataset.cin   = client.cin || '';
+                option.dataset.sigs  = sigs;
+
+                if (sigs === 0) {
+                    option.textContent += ' (aucune signature)';
+                    option.style.color = '#94a3b8';
+                }
+                selectEl.appendChild(option);
+            });
+            console.log(`[VERIFY] ${data.clients.length} client(s) chargé(s)`);
+        } else {
+            selectEl.innerHTML = '<option value="">Aucun client enrôlé</option>';
+        }
+
+    } catch (error) {
+        console.error('[VERIFY] Erreur chargement clients:', error);
+        selectEl.innerHTML = '<option value="">Erreur de chargement</option>';
+        selectEl.disabled = false;
+        _vf_showError('Impossible de charger la liste des clients');
+    }
+}
+
+// ============================================================
+// AFFICHAGE INFOS CLIENT + AFFICHAGE CARTE UPLOAD
+// FIX: client-info avait display:none dans le HTML, on le gère ici
+// ============================================================
+function setupClientSelect() {
+    const selectEl   = document.getElementById('client-select');
+    const infoBox    = document.getElementById('client-info');
+    const uploadCard = document.getElementById('upload-card');
+
+    if (!selectEl) return;
+
+    selectEl.addEventListener('change', () => {
+        const opt = selectEl.options[selectEl.selectedIndex];
+
+        if (!opt || !opt.value) {
+            // Cacher les deux panneaux
+            if (infoBox)    { infoBox.style.display = 'none'; }
+            if (uploadCard) { uploadCard.style.display = 'none'; }
+            return;
+        }
+
+        const sigs = parseInt(opt.dataset.sigs || '0');
+
+        // Afficher la boîte d'info
+        if (infoBox) {
+            infoBox.style.display = 'block';
+            infoBox.innerHTML = `
+                <strong>${opt.dataset.name || ''}</strong><br>
+                <span style="color:var(--txt-mid, #94a3b8);">Email : ${opt.dataset.email || '—'}</span><br>
+                <span style="color:var(--txt-mid, #94a3b8);">CIN : ${opt.dataset.cin || '—'}</span><br>
+                <span style="color:${sigs > 0 ? '#5cdb95' : '#f87171'}; font-weight:600;">
+                    ${sigs} signature(s) de référence
+                </span>
+            `;
+        }
+
+        // Afficher la carte d'upload seulement si le client a des signatures
+        if (uploadCard) {
+            if (sigs > 0) {
+                uploadCard.style.display = 'block';
+                uploadCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            } else {
+                uploadCard.style.display = 'none';
+                _vf_showError('Ce client n\'a aucune signature de référence. Veuillez d\'abord l\'enrôler.');
+            }
+        }
+    });
+}
+
+// ============================================================
+// GESTION FICHIER
+// FIX: suppression du double listener click sur uploadArea
+// La zone est déjà dans un <label for="signature-file">, donc le
+// navigateur ouvre nativement le picker → on NE rebranche PAS click.
+// On gère uniquement drag & drop ici.
+// ============================================================
+function setupFileInput() {
+    const fileInput   = document.getElementById('signature-file');
+    const uploadArea  = document.getElementById('verify-upload-area');
+    const previewArea = document.getElementById('file-preview');
+
+    if (!fileInput) {
+        console.error('[VERIFY] #signature-file introuvable');
+        return;
     }
 
-    // ✅ FIX BUG 1 : Clic sur la zone upload → ouvre le sélecteur de fichiers
-    const uploadArea = document.getElementById('verify-upload-area');
-    const fileInput = document.getElementById('signature-file');
+    // Sélection via le file picker natif (déclenché par le <label> parent)
+    fileInput.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (file) handleFileSelect(file, previewArea, uploadArea);
+    });
 
-    if (uploadArea && fileInput) {
-        uploadArea.style.cursor = 'pointer';
-
-        uploadArea.addEventListener('click', (e) => {
-            // Éviter la double-activation si on clique directement sur l'input
-            if (e.target !== fileInput) {
-                fileInput.click();
-            }
-        });
-
-        // Drag & drop
+    // Drag & drop uniquement — PAS de listener click supplémentaire
+    if (uploadArea) {
         uploadArea.addEventListener('dragover', (e) => {
             e.preventDefault();
+            e.stopPropagation();
             uploadArea.classList.add('drag-over');
         });
 
-        uploadArea.addEventListener('dragleave', () => {
+        uploadArea.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
             uploadArea.classList.remove('drag-over');
         });
 
         uploadArea.addEventListener('drop', (e) => {
             e.preventDefault();
+            e.stopPropagation();
             uploadArea.classList.remove('drag-over');
-            const files = e.dataTransfer.files;
-            if (files.length > 0) {
-                // Injecter le fichier dans l'input via DataTransfer
-                const dt = new DataTransfer();
-                dt.items.add(files[0]);
-                fileInput.files = dt.files;
-                displayFilePreview(files[0]);
-            }
+            const file = e.dataTransfer.files[0];
+            if (file) handleFileSelect(file, previewArea, uploadArea);
         });
     }
-
-    // Changement de fichier → aperçu uniquement (pas de vérification auto)
-    if (fileInput) {
-        fileInput.addEventListener('change', () => {
-            if (fileInput.files.length > 0) {
-                displayFilePreview(fileInput.files[0]);
-            }
-        });
-    }
-
-    // ✅ FIX BUG 2 : Soumission du formulaire → vérification
-    const verifyForm = document.getElementById('verify-form');
-    if (verifyForm) {
-        verifyForm.addEventListener('submit', handleVerification);
-    }
-
-    // Bouton nouvelle vérification
-    const newVerifyBtn = document.getElementById('new-verify-btn');
-    if (newVerifyBtn) {
-        newVerifyBtn.addEventListener('click', resetVerification);
-    }
 }
 
-// ============================================================
-// APERÇU DU FICHIER SÉLECTIONNÉ
-// ============================================================
-function displayFilePreview(file) {
-    const preview = document.getElementById('file-preview');
-    if (!preview) return;
+function handleFileSelect(file, previewArea, uploadArea) {
+    if (!_vf_isValidFile(file)) return;
 
-    const reader = new FileReader();
-    reader.onload = (e) => {
-        preview.innerHTML = `
-            <div style="padding: 1rem; background: #f5f7fa; border-radius: 8px; display: flex; align-items: center; gap: 1rem;">
-                <img src="${e.target.result}" alt="Aperçu signature"
-                     style="max-width: 120px; max-height: 80px; object-fit: contain; border: 1px solid #ddd; border-radius: 4px; background: white; padding: 4px;">
-                <div>
-                    <p style="margin: 0; font-weight: 600;">${file.name}</p>
-                    <small style="color: #6c757d;">${(file.size / 1024).toFixed(2)} KB</small>
-                    <br>
-                    <small style="color: #28a745;">✓ Fichier prêt pour la vérification</small>
-                </div>
-            </div>
-        `;
-    };
-    reader.readAsDataURL(file);
-}
+    selectedVerifyFile = file;
+    console.log('[VERIFY] Fichier sélectionné:', file.name, `(${(file.size / 1024).toFixed(1)} KB)`);
 
-// ============================================================
-// CHARGEMENT DE LA LISTE DES CLIENTS
-// ============================================================
-async function loadClientsList() {
-    try {
-        console.log('[VERIFY] Loading clients from:', `${API_URL}/clients`);
-        const response = await fetch(`${API_URL}/clients`);
-        const data = await response.json();
-        console.log('[VERIFY] Clients loaded:', data);
-
-        const select = document.getElementById('client-select');
-        if (!select) {
-            console.error('[VERIFY] client-select element not found');
-            return;
-        }
-
-        if (data.success && data.clients && data.clients.length > 0) {
-            select.innerHTML = '<option value="">-- Sélectionnez un client --</option>';
-            data.clients.forEach(client => {
-                const option = document.createElement('option');
-                option.value = client.id;
-                option.textContent = `${client.name} (${client.signatures_count} sig.)`;
-                select.appendChild(option);
-            });
-        } else {
-            select.innerHTML = '<option value="">Aucun client disponible</option>';
-        }
-    } catch (error) {
-        console.error('[VERIFY] Erreur chargement clients:', error);
-        const select = document.getElementById('client-select');
-        if (select) select.innerHTML = '<option value="">Erreur de chargement</option>';
-    }
-}
-
-// ============================================================
-// SÉLECTION D'UN CLIENT
-// ============================================================
-async function onClientSelected(e) {
-    selectedClientId = e.target.value;
-
-    const infoBox = document.getElementById('client-info');
-    if (!infoBox) return;
-
-    if (!selectedClientId) {
-        infoBox.innerHTML = '<p>Sélectionnez un client pour voir ses informations</p>';
-        return;
-    }
-
-    infoBox.innerHTML = '<p><em>Chargement...</em></p>';
-
-    try {
-        const response = await fetch(`${API_URL}/clients/${selectedClientId}`);
-        const data = await response.json();
-
-        if (data.success) {
-            const c = data.client;
-            infoBox.innerHTML = `
-                <div class="client-info-content">
-                    <p><strong>${c.first_name} ${c.last_name}</strong></p>
-                    <small>Email : ${c.email}</small><br>
-                    <small>CIN : ${c.cin}</small><br>
-                    <small>Signatures enregistrées : <strong>${c.signatures_count}</strong></small><br>
-                    <small>Vérifications effectuées : ${c.verifications_count}</small>
+    // Aperçu image
+    if (previewArea) {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            previewArea.innerHTML = `
+                <div class="file-preview">
+                    <img src="${ev.target.result}" alt="Aperçu signature" style="max-width:100%;max-height:200px;border-radius:8px;display:block;margin:0 auto 0.75rem;">
+                    <div class="file-name" style="font-size:0.75rem;color:var(--txt-muted,#94a3b8);text-align:center;">
+                        <i class="fas fa-file-image" style="color:#1a56db;"></i>
+                        ${file.name} &nbsp;·&nbsp; ${(file.size / 1024).toFixed(1)} KB
+                        &nbsp;<span style="color:#22c55e;font-weight:600;">✓ Prêt</span>
+                    </div>
                 </div>
             `;
-        } else {
-            infoBox.innerHTML = '<p style="color:#dc3545;">Impossible de charger les informations.</p>';
-        }
-    } catch (error) {
-        console.error('Erreur:', error);
-        infoBox.innerHTML = '<p style="color:#dc3545;">Erreur réseau.</p>';
+        };
+        reader.readAsDataURL(file);
+    }
+
+    // Feedback visuel sur la zone upload
+    if (uploadArea) {
+        uploadArea.style.borderColor = '#22c55e';
+        uploadArea.style.background  = 'rgba(34,197,94,0.06)';
+        const icon = uploadArea.querySelector('i');
+        const p    = uploadArea.querySelector('p');
+        const sm   = uploadArea.querySelector('small');
+        if (icon) { icon.className = 'fas fa-check-circle'; icon.style.color = '#22c55e'; }
+        if (p)    p.innerHTML = `<strong style="color:#22c55e;">${file.name}</strong>`;
+        if (sm)   sm.textContent = `${(file.size / 1024).toFixed(1)} KB — prêt pour vérification`;
     }
 }
 
 // ============================================================
-// ✅ GESTION DE LA VÉRIFICATION (FIX BUG 2)
+// SOUMISSION FORMULAIRE
 // ============================================================
-async function handleVerification(e) {
-    e.preventDefault();
-    e.stopPropagation();
+function setupForm() {
+    const form = document.getElementById('verify-form');
+    if (!form) {
+        console.error('[VERIFY] #verify-form introuvable');
+        return;
+    }
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        await handleVerification();
+    });
+}
 
-    // --- Vérifications préalables AVANT d'afficher le loader ---
-    if (!selectedClientId) {
-        showNotification('Veuillez sélectionner un client.', 'error');
+async function handleVerification() {
+    const selectEl = document.getElementById('client-select');
+
+    if (!selectEl || !selectEl.value) {
+        _vf_showError('Veuillez sélectionner un client');
+        return;
+    }
+    if (!selectedVerifyFile) {
+        _vf_showError('Veuillez sélectionner une image de signature');
         return;
     }
 
-    const fileInput = document.getElementById('signature-file');
-    if (!fileInput || !fileInput.files || fileInput.files.length === 0) {
-        showNotification('Veuillez sélectionner une image de signature.', 'error');
-        return;
-    }
-
-    const file = fileInput.files[0];
-    if (!isValidFile(file)) {
-        fileInput.value = '';
-        return;
-    }
-
-    // --- Tout est OK → afficher le loader ---
-    showLoader('Vérification en cours...');
+    const clientId = selectEl.value;
+    _vf_showLoader();
 
     const formData = new FormData();
-    formData.append('client_id', selectedClientId);
-    formData.append('signature', file);
+    formData.append('client_id', clientId);
+    formData.append('signature', selectedVerifyFile);
 
     try {
-        const response = await fetch(`${API_URL}/verify`, {
+        console.log('[VERIFY] POST /api/verify — client:', clientId);
+        const response = await fetch(`${VERIFY_API_URL}/verify`, {
             method: 'POST',
             body: formData
         });
 
         const data = await response.json();
-        hideLoader();
+        console.log('[VERIFY] Résultat:', data);
+        _vf_hideLoader();
 
         if (data.success) {
-            displayVerificationResult(data);
+            displayVerifyResult(data);
         } else {
-            showNotification(data.message || 'Erreur lors de la vérification.', 'error');
+            _vf_showError(data.message || 'Erreur lors de la vérification');
         }
+
     } catch (error) {
-        hideLoader();
-        console.error('Erreur vérification:', error);
-        showNotification('Erreur réseau. Vérifiez votre connexion.', 'error');
+        _vf_hideLoader();
+        console.error('[VERIFY] Exception:', error);
+        _vf_showError('Erreur réseau — vérifiez que le serveur est démarré');
     }
 }
 
 // ============================================================
 // AFFICHAGE DU RÉSULTAT
+// Utilise les champs normalisés par app.py :
+//   is_authentic, similarity_score, threshold, comparisons_count
+// Score correct : dot product sur embeddings L2-normalisés (= cosine)
+// Seuil : 0.76 (issu de verification_config.json)
+// Décision : is_authentic = (score >= threshold)
 // ============================================================
-function displayVerificationResult(result) {
-    const isAuthentic = result.verdict === 'AUTHENTIQUE';
-    const scorePercent = formatScore(result.score);
-    const thresholdPercent = formatScore(result.threshold);
+function displayVerifyResult(data) {
+    const isAuthentic  = data.is_authentic === true;
+    const scoreRaw     = typeof data.similarity_score === 'number' ? data.similarity_score : 0;
 
-    // Masquer le formulaire, afficher les résultats
-    const form = document.getElementById('verify-form');
-    const resultSection = document.getElementById('result-section');
-    if (form) form.style.display = 'none';
-    if (resultSection) resultSection.style.display = 'block';
+    // Le score est déjà en [0,1] (cosine similarity sur vecteurs L2-normalisés)
+    // On l'affiche en pourcentage pour la lisibilité
+    const scorePct     = (scoreRaw * 100).toFixed(1);
+    const threshold    = typeof data.threshold === 'number' ? data.threshold : 0.76;
+    const thresholdPct = (threshold * 100).toFixed(1);
+    const comparisons  = data.comparisons_count ?? '—';
 
-    // Bandeau verdict
+    // Verdict banner
     const verdictBanner = document.getElementById('verdict-banner');
     if (verdictBanner) {
-        verdictBanner.className = `verdict-banner ${isAuthentic ? 'authentic' : 'forged'}`;
+        verdictBanner.className = `verdict-banner ${isAuthentic ? 'authentic' : 'rejected'}`;
         verdictBanner.innerHTML = `
-            <div class="verdict-content">
-                <i class="fas fa-${isAuthentic ? 'check-circle' : 'times-circle'}" style="font-size:2rem;color:${isAuthentic ? '#28a745' : '#dc3545'}"></i>
-                <div>
-                    <h3 style="margin:0">${result.verdict}</h3>
-                    <p style="margin:0.25rem 0 0;color:#6c757d">
-                        ${isAuthentic ? 'La signature est authentique.' : 'La signature est détectée comme forgée.'}
-                    </p>
+            <div class="verdict-icon">
+                <i class="fas ${isAuthentic ? 'fa-check' : 'fa-times'}"></i>
+            </div>
+            <div>
+                <div class="verdict-title">
+                    ${isAuthentic ? 'Signature authentique' : 'Signature rejetée'}
+                </div>
+                <div class="verdict-sub">
+                    ${isAuthentic
+                        ? 'Correspond aux références enregistrées'
+                        : 'Ne correspond pas aux références enregistrées'}
                 </div>
             </div>
         `;
     }
 
-    // Détails chiffrés
-    const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-    setVal('result-verdict', result.verdict);
-    setVal('result-score', scorePercent + '%');
-    setVal('result-threshold', thresholdPercent + '%');
-    setVal('result-comparisons', result.num_comparisons ?? '-');
-    setVal('display-score', scorePercent + '%');
+    // Champs détails
+    const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    set('result-verdict',     isAuthentic ? '✓ Authentique' : '✗ Rejetée');
+    set('result-score',       `${scorePct}%`);
+    set('result-threshold',   `${thresholdPct}%`);
+    set('result-comparisons', comparisons);
 
     // Barre de score
     const scoreFill = document.getElementById('score-fill');
+    if (scoreFill) {
+        scoreFill.style.width = `${scorePct}%`;
+        scoreFill.className   = `score-fill ${isAuthentic ? 'authentic' : 'rejected'}`;
+    }
+
+    // Marqueur de seuil
     const thresholdLine = document.getElementById('threshold-line');
-    if (scoreFill) scoreFill.style.width = (result.score * 100) + '%';
-    if (thresholdLine) thresholdLine.style.left = (result.threshold * 100) + '%';
+    if (thresholdLine) {
+        thresholdLine.style.cssText = `position: absolute; top: 0; left: ${thresholdPct}%; width: 0;`;
+        thresholdLine.innerHTML = `
+            <div style="position:absolute;top:-4px;left:0;width:3px;height:18px;background:#64748b;border-radius:2px;transform:translateX(-50%);"></div>
+            <span style="position:absolute;top:-20px;left:0;font-size:10px;color:#64748b;font-weight:600;white-space:nowrap;transform:translateX(-50%);">Seuil ${thresholdPct}%</span>
+        `;
+    }
+
+    const displayScore = document.getElementById('display-score');
+    if (displayScore) displayScore.textContent = `Score : ${scorePct}%`;
 
     // Recommandation
     const recBox = document.getElementById('recommendation-box');
     if (recBox) {
-        recBox.className = `recommendation-box ${isAuthentic ? 'success' : 'error'}`;
+        recBox.className = `recommendation-box ${isAuthentic ? 'authentic' : 'rejected'}`;
         recBox.innerHTML = isAuthentic
-            ? `<i class="fas fa-thumbs-up" style="font-size:2rem;color:#28a745;margin-top:0.25rem"></i>
-               <p><strong>✓ Vérification Positive</strong><br>
-               Le score de ${scorePercent}% dépasse le seuil de ${thresholdPercent}%.
-               La signature peut être acceptée.</p>`
-            : `<i class="fas fa-thumbs-down" style="font-size:2rem;color:#dc3545;margin-top:0.25rem"></i>
-               <p><strong>✗ Vérification Négative</strong><br>
-               Le score de ${scorePercent}% est inférieur au seuil de ${thresholdPercent}%.
-               La signature doit être rejetée.</p>`;
+            ? `<i class="fas fa-check-circle"></i> <strong>Approuvée</strong> — La transaction peut être autorisée.`
+            : `<i class="fas fa-exclamation-triangle"></i> <strong>Rejetée</strong> — Vérification manuelle recommandée avant toute autorisation.`;
     }
 
-    if (resultSection) resultSection.scrollIntoView({ behavior: 'smooth' });
+    // Afficher résultat, masquer placeholder
+    const resultSection     = document.getElementById('result-section');
+    const resultPlaceholder = document.getElementById('result-placeholder');
+    if (resultSection)     resultSection.style.display = 'block';
+    if (resultPlaceholder) resultPlaceholder.style.display = 'none';
+
+    resultSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // ============================================================
 // RÉINITIALISATION
 // ============================================================
-function resetVerification() {
-    const form = document.getElementById('verify-form');
-    const preview = document.getElementById('file-preview');
-    const resultSection = document.getElementById('result-section');
-    const fileInput = document.getElementById('signature-file');
+function resetVerifyForm() {
+    selectedVerifyFile = null;
 
-    if (form) { form.reset(); form.style.display = 'block'; }
-    if (preview) preview.innerHTML = '';
-    if (resultSection) resultSection.style.display = 'none';
-    if (fileInput) fileInput.value = '';
-    selectedClientId = null;
+    const fileInput   = document.getElementById('signature-file');
+    const previewArea = document.getElementById('file-preview');
+    const uploadArea  = document.getElementById('verify-upload-area');
+    const uploadCard  = document.getElementById('upload-card');
+    const infoBox     = document.getElementById('client-info');
+    const selectEl    = document.getElementById('client-select');
+
+    if (fileInput)   fileInput.value = '';
+    if (previewArea) previewArea.innerHTML = '';
+
+    if (uploadArea) {
+        uploadArea.style.borderColor = '';
+        uploadArea.style.background  = '';
+        const icon = uploadArea.querySelector('i');
+        const p    = uploadArea.querySelector('p');
+        const sm   = uploadArea.querySelector('small');
+        if (icon) { icon.className = 'fas fa-cloud-upload-alt'; icon.style.color = ''; }
+        if (p)    p.innerHTML = 'Glissez-déposez ou <strong>cliquez pour parcourir</strong>';
+        if (sm)   sm.textContent = 'PNG, JPG, GIF, BMP — max 5 MB';
+    }
+
+    // Cacher la carte upload et l'info client
+    if (uploadCard) uploadCard.style.display = 'none';
+    if (infoBox)    infoBox.style.display = 'none';
+
+    // Réinitialiser le select
+    if (selectEl) selectEl.value = '';
+
+    const resultSection     = document.getElementById('result-section');
+    const resultPlaceholder = document.getElementById('result-placeholder');
+    if (resultSection)     resultSection.style.display = 'none';
+    if (resultPlaceholder) resultPlaceholder.style.display = 'flex';
+
+    loadClientsForVerify();
+    document.getElementById('form-card')?.scrollIntoView({ behavior: 'smooth' });
+    document.getElementById('verify-form-section')?.scrollIntoView({ behavior: 'smooth' });
 }
 
-// ============================================================
-// STYLES INJECTÉS
-// ============================================================
-const style = document.createElement('style');
-style.textContent = `
-    @keyframes slideIn {
-        from { opacity: 0; transform: translateX(20px); }
-        to   { opacity: 1; transform: translateX(0); }
-    }
-
-    .upload-area {
-        border: 2px dashed #0066cc;
-        border-radius: 8px;
-        padding: 2rem;
-        text-align: center;
-        transition: background 0.2s, border-color 0.2s;
-        cursor: pointer;
-    }
-    .upload-area:hover,
-    .upload-area.drag-over {
-        background: rgba(0, 102, 204, 0.05);
-        border-color: #004a99;
-    }
-
-    .client-info-box {
-        padding: 1rem;
-        background: #f5f7fa;
-        border-radius: 8px;
-        border-left: 4px solid #0066cc;
-    }
-    .client-info-content p  { margin: 0 0 0.25rem; }
-    .client-info-content small { display: block; color: #6c757d; }
-
-    .verdict-banner {
-        padding: 1.5rem;
-        border-radius: 8px;
-        margin-bottom: 1.5rem;
-    }
-    .verdict-banner.authentic { background: rgba(40,167,69,.1);  border-left: 5px solid #28a745; }
-    .verdict-banner.forged    { background: rgba(220,53,69,.1);  border-left: 5px solid #dc3545; }
-    .verdict-content { display: flex; align-items: center; gap: 1rem; }
-
-    .result-details {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-        gap: 1rem;
-        margin-bottom: 2rem;
-    }
-    .detail-item  { padding: 1rem; background: #f5f7fa; border-radius: 8px; }
-    .detail-label { display: block; color: #6c757d; font-size: .9rem; margin-bottom: .25rem; }
-    .detail-value { display: block; font-size: 1.5rem; font-weight: bold; color: #0066cc; }
-
-    .score-visualization {
-        margin: 2rem 0; padding: 1.5rem;
-        background: #f5f7fa; border-radius: 8px;
-    }
-    .score-visualization h3 { margin-top: 0; }
-    .score-bar {
-        position: relative; width: 100%; height: 30px;
-        background: #e0e0e0; border-radius: 15px; overflow: hidden; margin-bottom: .5rem;
-    }
-    .score-fill {
-        height: 100%;
-        background: linear-gradient(90deg, #0066cc, #00a8e8);
-        transition: width 0.6s ease;
-    }
-    .threshold-line {
-        position: absolute; top: 0;
-        width: 3px; height: 100%; background: #dc3545;
-        transition: left 0.6s ease;
-    }
-    .score-labels { display: flex; justify-content: space-between; font-size: .85rem; color: #6c757d; }
-
-    .recommendation-box {
-        padding: 1.5rem; border-radius: 8px;
-        display: flex; align-items: flex-start; gap: 1rem; margin: 1.5rem 0;
-    }
-    .recommendation-box.success { background: rgba(40,167,69,.1); border-left: 5px solid #28a745; }
-    .recommendation-box.error   { background: rgba(220,53,69,.1);  border-left: 5px solid #dc3545; }
-    .recommendation-box p { margin: 0; }
-
-    .loading-overlay {
-        position: fixed; inset: 0;
-        background: rgba(0,0,0,.5);
-        display: flex; flex-direction: column;
-        align-items: center; justify-content: center;
-        z-index: 3000;
-    }
-    .spinner {
-        width: 50px; height: 50px;
-        border: 4px solid rgba(255,255,255,.3);
-        border-top-color: white;
-        border-radius: 50%;
-        animation: spin 1s linear infinite;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    .loading-overlay p { color: white; margin-top: 1rem; font-size: 1.1rem; }
-`;
-document.head.appendChild(style);
-
-console.log('✓ verify.js chargé (version corrigée)');
+console.log('✓ verify.js (corrigé v2) chargé');

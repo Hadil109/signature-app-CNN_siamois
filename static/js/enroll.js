@@ -1,26 +1,41 @@
 /* ============================================================
-   PAGE ENRÔLEMENT - VERSION CORRIGÉE (upload multiple)
+   PAGE ENRÔLEMENT — VERSION CORRIGÉE v2
+   Corrections :
+   1. Suppression du double déclenchement du file picker
+      (le <label> ouvre déjà le picker nativement → on ne rebranche
+       PAS un listener click sur uploadArea)
+   2. Styles cohérents pour la liste des signatures (pas de chevauchement)
    ============================================================ */
+
+const ENROLL_API_URL = window.API_URL || (window.location.origin + '/api');
 
 let currentClientId = null;
 const uploadedSignatures = [];
-const API_URL = window.API_URL || (window.location.origin + '/api');
 
 // ============================================================
-// FONCTIONS GLOBALES (fallback si main.js ne les expose pas)
+// UTILITAIRES
 // ============================================================
-function validateEmail(email) {
-    const regex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    return regex.test(email);
+function _validateEmail(email) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
-function showLoader(msg) {
+function _showLoader(msg) {
     let loader = document.getElementById('loading-overlay');
     if (!loader) {
         loader = document.createElement('div');
         loader.id = 'loading-overlay';
-        loader.className = 'loading-overlay';
-        loader.innerHTML = '<div class="spinner"></div><p>' + msg + '</p>';
+        loader.style.cssText = `
+            position:fixed;inset:0;
+            background:rgba(8,17,31,0.95);backdrop-filter:blur(8px);
+            z-index:9999;display:flex;flex-direction:column;
+            align-items:center;justify-content:center;gap:1rem;
+        `;
+        loader.innerHTML = `
+            <div style="width:36px;height:36px;border:2px solid rgba(255,255,255,0.1);
+                border-top-color:#c9a84c;border-radius:50%;
+                animation:spin 0.8s linear infinite;"></div>
+            <p style="font-size:0.82rem;color:rgba(255,255,255,0.5);letter-spacing:0.05em;">${msg}</p>
+        `;
         document.body.appendChild(loader);
     }
     loader.style.display = 'flex';
@@ -28,96 +43,105 @@ function showLoader(msg) {
     if (p) p.textContent = msg;
 }
 
-function hideLoader() {
+function _hideLoader() {
     const loader = document.getElementById('loading-overlay');
     if (loader) loader.style.display = 'none';
 }
 
-function showNotification(message, type = 'success') {
-    const notification = document.createElement('div');
-    notification.className = `alert alert-${type}`;
-    notification.style.cssText = `
-        position: fixed; top: 20px; right: 20px; z-index: 3000;
-        max-width: 400px; padding: 1rem 1.5rem; border-radius: 8px;
-        background: ${type === 'error' ? '#dc3545' : '#28a745'};
-        color: white;
+function _showNotification(message, type = 'success') {
+    const colors = {
+        error:   { bg: 'rgba(248,113,113,0.12)', border: 'rgba(248,113,113,0.3)', text: '#f87171' },
+        warning: { bg: 'rgba(201,168,76,0.12)',  border: 'rgba(201,168,76,0.3)',  text: '#e8c97a' },
+        success: { bg: 'rgba(92,219,149,0.12)',  border: 'rgba(92,219,149,0.3)',  text: '#5cdb95' },
+    };
+    const c = colors[type] || colors.success;
+    const n = document.createElement('div');
+    n.style.cssText = `
+        position:fixed;top:80px;right:20px;z-index:9998;
+        max-width:380px;padding:0.9rem 1.25rem;border-radius:10px;
+        background:${c.bg};border:1px solid ${c.border};color:${c.text};
+        box-shadow:0 8px 24px rgba(0,0,0,0.3);font-size:0.82rem;
+        font-family:'Syne',sans-serif;font-weight:500;
+        animation:_notifIn 0.25s ease;
     `;
-    notification.innerHTML = message;
-    document.body.appendChild(notification);
-    setTimeout(() => notification.remove(), 3000);
+    n.innerHTML = message;
+    document.body.appendChild(n);
+    setTimeout(() => { n.style.opacity = '0'; n.style.transition = 'opacity 0.3s'; setTimeout(() => n.remove(), 300); }, 4000);
 }
 
-function isValidFile(file) {
+function _isValidFile(file) {
     const validExtensions = ['png', 'jpg', 'jpeg', 'gif', 'bmp'];
     const maxSize = 5 * 1024 * 1024;
-    const extension = file.name.split('.').pop().toLowerCase();
-    if (!validExtensions.includes(extension)) {
-        showNotification('Format de fichier non autorisé', 'error');
+    const ext = file.name.split('.').pop().toLowerCase();
+    if (!validExtensions.includes(ext)) {
+        _showNotification('Format non autorisé (PNG, JPG, GIF, BMP)', 'error');
         return false;
     }
     if (file.size > maxSize) {
-        showNotification('Fichier trop volumineux (max 5MB)', 'error');
+        _showNotification('Fichier trop volumineux (max 5 MB)', 'error');
         return false;
     }
     return true;
 }
 
+// ============================================================
+// INITIALISATION
+// ============================================================
 document.addEventListener('DOMContentLoaded', () => {
+    console.log('[ENROLL] DOMContentLoaded');
     setupEnrollment();
 });
 
 function setupEnrollment() {
-    console.log('[ENROLL] Setting up enrollment page');
     const clientForm = document.getElementById('client-form');
-    console.log('[ENROLL] client-form found:', !!clientForm);
     if (clientForm) {
+        clientForm.removeEventListener('submit', handleClientCreation);
         clientForm.addEventListener('submit', handleClientCreation);
-        console.log('[ENROLL] Submit handler attached');
+    } else {
+        console.error('[ENROLL] #client-form introuvable');
     }
 
-    const backBtn = document.getElementById('back-btn');
-    if (backBtn) backBtn.addEventListener('click', goBackToClientInfo);
-
+    const backBtn   = document.getElementById('back-btn');
     const finishBtn = document.getElementById('finish-btn');
+    if (backBtn)   backBtn.addEventListener('click', goBackToClientInfo);
     if (finishBtn) finishBtn.addEventListener('click', finishEnrollment);
 
     setupUploadArea();
 }
 
-/* ============================================================
-   UPLOAD AREA — clic + drag & drop + MULTIPLE fichiers
-   ============================================================ */
+// ============================================================
+// UPLOAD AREA
+// FIX DOUBLE PICKER :
+//   Le HTML a <label for="signature-input"> qui entoure uploadArea.
+//   Le navigateur ouvre le picker nativement au clic sur le label.
+//   → On NE rebranche PAS un addEventListener('click') sur uploadArea,
+//     ce qui évitait d'ouvrir le picker deux fois.
+//   → Seul le drag & drop est géré manuellement.
+// ============================================================
 function setupUploadArea() {
-    const uploadArea = document.getElementById('upload-area');
+    const uploadArea     = document.getElementById('upload-area');
     const signatureInput = document.getElementById('signature-input');
 
-    if (!uploadArea || !signatureInput) return;
+    if (!uploadArea || !signatureInput) {
+        console.warn('[ENROLL] upload-area ou signature-input introuvable');
+        return;
+    }
 
-    // ✅ Permettre la sélection de plusieurs fichiers à la fois
     signatureInput.setAttribute('multiple', 'multiple');
 
-    // Clic sur la zone → ouvrir le sélecteur
-    uploadArea.addEventListener('click', () => {
-        if (uploadedSignatures.length < 5) {
-            signatureInput.click();
-        }
-    });
-
-    // ✅ Changement de fichier → traiter TOUS les fichiers sélectionnés
+    // Changement de fichier(s) via le picker natif
     signatureInput.addEventListener('change', async (e) => {
         const files = Array.from(e.target.files);
         if (!files.length) return;
         await handleMultipleFiles(files);
-        signatureInput.value = ''; // reset pour permettre re-sélection
+        signatureInput.value = '';
     });
 
-    // Drag over
+    // Drag & drop uniquement (PAS de listener click supplémentaire)
     uploadArea.addEventListener('dragover', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (uploadedSignatures.length < 5) {
-            uploadArea.classList.add('drag-over');
-        }
+        if (uploadedSignatures.length < 5) uploadArea.classList.add('drag-over');
     });
 
     uploadArea.addEventListener('dragleave', (e) => {
@@ -126,352 +150,363 @@ function setupUploadArea() {
         uploadArea.classList.remove('drag-over');
     });
 
-    // ✅ Drop → traiter TOUS les fichiers droppés
     uploadArea.addEventListener('drop', async (e) => {
         e.preventDefault();
         e.stopPropagation();
         uploadArea.classList.remove('drag-over');
-
         const files = Array.from(e.dataTransfer.files);
-        if (files.length) {
-            await handleMultipleFiles(files);
-        }
+        if (files.length) await handleMultipleFiles(files);
     });
 }
 
-/* ============================================================
-   TRAITEMENT DE PLUSIEURS FICHIERS EN SÉQUENCE
-   ============================================================ */
+// ============================================================
+// TRAITEMENT MULTIPLE FICHIERS
+// ============================================================
 async function handleMultipleFiles(files) {
     if (!currentClientId) {
-        showNotification('Veuillez d\'abord créer le client', 'error');
+        _showNotification('Veuillez d\'abord créer le client (étape 1)', 'error');
         return;
     }
-
     const remaining = 5 - uploadedSignatures.length;
     if (remaining <= 0) {
-        showNotification('Maximum 5 signatures atteint', 'error');
+        _showNotification('Maximum 5 signatures atteint', 'warning');
         return;
     }
-
-    // Limiter au nombre restant autorisé
     const filesToProcess = files.slice(0, remaining);
-
     if (files.length > remaining) {
-        showNotification(
-            `Seulement ${remaining} signature(s) peuvent être ajoutées (maximum 5 au total)`,
-            'warning'
-        );
+        _showNotification(`Seulement ${remaining} signature(s) peuvent être ajoutées`, 'warning');
     }
-
-    // Traiter chaque fichier séquentiellement
     let successCount = 0;
     for (const file of filesToProcess) {
-        if (!isValidFile(file)) continue;
+        if (!_isValidFile(file)) continue;
         const ok = await uploadSingleFile(file);
         if (ok) successCount++;
     }
-
     if (successCount > 0) {
-        showNotification(`${successCount} signature(s) ajoutée(s) avec succès`, 'success');
+        _showNotification(`${successCount} signature(s) ajoutée(s) avec succès`, 'success');
     }
 }
 
-/* ============================================================
-   UPLOAD D'UN SEUL FICHIER — retourne true/false
-   ============================================================ */
+// ============================================================
+// UPLOAD FICHIER
+// ============================================================
 async function uploadSingleFile(file) {
-    showLoader(`Upload de ${file.name}...`);
-
+    _showLoader(`Upload de ${file.name}…`);
     const formData = new FormData();
     formData.append('signature', file);
 
     try {
-        const response = await fetch(`${API_URL}/clients/${currentClientId}/signatures`, {
+        const response = await fetch(`${ENROLL_API_URL}/clients/${currentClientId}/signatures`, {
             method: 'POST',
             body: formData
         });
-
         const data = await response.json();
-        hideLoader();
+        _hideLoader();
 
         if (response.ok && data.success) {
-            uploadedSignatures.push({
-                id: data.signature_id,
-                name: file.name,
-                size: file.size
-            });
+            uploadedSignatures.push({ id: data.signature_id, name: file.name, size: file.size });
             updateSignaturesList();
             return true;
         } else {
-            console.error('Upload error for', file.name, ':', data);
-            showNotification(
-                `Erreur pour "${file.name}": ${data.message || 'Upload échoué'}`,
-                'error'
-            );
+            _showNotification(`Erreur : ${data.message || 'Upload échoué'}`, 'error');
             return false;
         }
     } catch (error) {
-        hideLoader();
-        console.error('Upload exception:', error);
-        showNotification(`Erreur réseau pour "${file.name}"`, 'error');
+        _hideLoader();
+        console.error('[ENROLL] Upload exception:', error);
+        _showNotification(`Erreur réseau pour "${file.name}"`, 'error');
         return false;
     }
 }
 
-/* ============================================================
-   CRÉATION CLIENT
-   ============================================================ */
+// ============================================================
+// CRÉATION CLIENT
+// ============================================================
 async function handleClientCreation(e) {
     e.preventDefault();
     e.stopPropagation();
-    console.log('[ENROLL] Client creation form submitted');
 
-    const formData = {
-        first_name: document.getElementById('first-name').value.trim(),
-        last_name: document.getElementById('last-name').value.trim(),
-        email: document.getElementById('email').value.trim(),
-        cin: document.getElementById('cin').value.trim()
-    };
+    const firstName = document.getElementById('first-name')?.value.trim();
+    const lastName  = document.getElementById('last-name')?.value.trim();
+    const email     = document.getElementById('email')?.value.trim();
+    const cin       = document.getElementById('cin')?.value.trim();
 
-    console.log('[ENROLL] Form data:', formData);
+    if (!firstName || !lastName) { _showNotification('Prénom et nom requis', 'error'); return; }
+    if (!email || !_validateEmail(email)) { _showNotification('Email invalide', 'error'); return; }
+    if (!cin) { _showNotification('CIN requis', 'error'); return; }
 
-    if (!formData.first_name || !formData.last_name) {
-        showNotification('Veuillez remplir tous les champs', 'error');
-        return;
-    }
-
-    if (!validateEmail(formData.email)) {
-        showNotification('Email invalide', 'error');
-        return;
-    }
-
-    showLoader('Création du compte client...');
+    _showLoader('Création du compte client…');
 
     try {
-        console.log('[ENROLL] Sending to:', `${API_URL}/clients`);
-        const response = await fetch(`${API_URL}/clients`, {
+        const response = await fetch(`${ENROLL_API_URL}/clients`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(formData)
+            body: JSON.stringify({ first_name: firstName, last_name: lastName, email, cin })
         });
-
-        console.log('[ENROLL] Response status:', response.status);
         const data = await response.json();
-        console.log('[ENROLL] Response data:', data);
-        hideLoader();
+        _hideLoader();
 
         if (data.success) {
             currentClientId = data.client_id;
-            showNotification(data.message, 'success');
+            _showNotification(data.message || 'Client créé avec succès !', 'success');
 
             document.getElementById('client-info-section').style.display = 'none';
-            document.getElementById('signatures-section').style.display = 'block';
-            document.getElementById('signatures-section').scrollIntoView({ behavior: 'smooth' });
-
+            const sigSection = document.getElementById('signatures-section');
+            if (sigSection) {
+                sigSection.style.display = 'block';
+                sigSection.scrollIntoView({ behavior: 'smooth' });
+            }
             uploadedSignatures.length = 0;
             updateSignaturesList();
         } else {
-            showNotification(data.message || 'Erreur lors de la création', 'error');
+            _showNotification(data.message || 'Erreur de création', 'error');
         }
     } catch (error) {
-        hideLoader();
-        console.error('[ENROLL] Exception:', error);
-        showNotification('Erreur lors de la création du client', 'error');
+        _hideLoader();
+        _showNotification('Erreur réseau — vérifiez que le serveur est démarré', 'error');
     }
 }
 
-/* ============================================================
-   MISE À JOUR DE LA LISTE DES SIGNATURES
-   ============================================================ */
+// ============================================================
+// LISTE DES SIGNATURES
+// FIX CHEVAUCHEMENT :
+//   - Suppression du style inline conflictuel hérité de enrollStyle
+//   - Utilisation de CSS variables du thème
+//   - Chaque ligne est un flex row bien structuré
+// ============================================================
 function updateSignaturesList() {
+    const countEl      = document.getElementById('sig-count');
+    const progressEl   = document.getElementById('signatures-progress');
+    const listEl       = document.getElementById('signatures-list');
+    const finishBtn    = document.getElementById('finish-btn');
+    const uploadSection= document.getElementById('upload-section');
+    const sigMinHint   = document.getElementById('sig-min-hint');
+
     const count = uploadedSignatures.length;
-    document.getElementById('sig-count').textContent = count;
 
-    const progress = (count / 5) * 100;
-    document.getElementById('signatures-progress').style.width = progress + '%';
+    // Compteur texte
+    if (countEl) countEl.textContent = `${count} / 5 signatures`;
+    if (progressEl) progressEl.style.width = ((count / 5) * 100) + '%';
+    if (sigMinHint) sigMinHint.textContent = count >= 2 ? '✓ Minimum atteint' : 'Minimum 2 requis';
+    if (finishBtn) finishBtn.disabled = count < 2;
 
-    const list = document.getElementById('signatures-list');
-    list.innerHTML = '';
+    // Affichage zone upload
+    if (uploadSection) {
+        uploadSection.style.display = count >= 5 ? 'none' : 'block';
+        const hint = uploadSection.querySelector('small');
+        if (hint) hint.textContent = count >= 5
+            ? 'Maximum atteint'
+            : `PNG, JPG, GIF, BMP — max 5 MB (${5 - count} emplacement(s) restant(s))`;
+    }
+
+    // Liste des signatures uploadées
+    if (!listEl) return;
+    listEl.innerHTML = '';
 
     uploadedSignatures.forEach((sig, index) => {
         const item = document.createElement('div');
-        item.className = 'signature-item';
+        // Utilisation d'une classe CSS définie ci-dessous — pas de style inline complex
+        item.className = 'sig-item';
         item.innerHTML = `
-            <div class="sig-info">
-                <span class="sig-number">${index + 1}</span>
-                <div>
-                    <p class="sig-name">${sig.name}</p>
-                    <small>ID: ${sig.id}</small>
+            <div class="sig-item-left">
+                <div class="sig-item-badge">${index + 1}</div>
+                <div class="sig-item-info">
+                    <div class="sig-item-name">${sig.name}</div>
+                    <div class="sig-item-meta">${(sig.size / 1024).toFixed(1)} KB &nbsp;·&nbsp; ID: ${sig.id}</div>
                 </div>
             </div>
-            <button type="button" class="btn-remove" onclick="removeSignature('${sig.id}')">
-                <i class="fas fa-trash"></i>
+            <button type="button" class="sig-item-remove" onclick="removeSignature('${sig.id}')" title="Supprimer">
+                <i class="fas fa-trash-alt"></i>
             </button>
         `;
-        list.appendChild(item);
+        listEl.appendChild(item);
     });
-
-    document.getElementById('finish-btn').disabled = uploadedSignatures.length < 2;
-
-    // Masquer/afficher zone upload + mettre à jour le hint
-    const uploadSection = document.getElementById('upload-section');
-    if (uploadSection) {
-        if (count >= 5) {
-            uploadSection.style.display = 'none';
-        } else {
-            uploadSection.style.display = 'block';
-            const hint = uploadSection.querySelector('small');
-            if (hint) {
-                const remaining = 5 - count;
-                hint.textContent = `PNG, JPG, GIF (Max 5MB) — vous pouvez sélectionner jusqu'à ${remaining} fichier(s)`;
-            }
-        }
-    }
 }
 
-/* ============================================================
-   SUPPRESSION SIGNATURE
-   ============================================================ */
+// ============================================================
+// SUPPRESSION SIGNATURE
+// ============================================================
 async function removeSignature(sigId) {
-    showLoader('Suppression...');
-
+    _showLoader('Suppression…');
     try {
-        const response = await fetch(
-            `${API_URL}/clients/${currentClientId}/signatures/${sigId}`,
-            { method: 'DELETE' }
-        );
-        hideLoader();
+        const response = await fetch(`${ENROLL_API_URL}/clients/${currentClientId}/signatures/${sigId}`, { method: 'DELETE' });
+        _hideLoader();
 
         if (response.ok || response.status === 404) {
             const index = uploadedSignatures.findIndex(s => s.id === sigId);
             if (index > -1) {
                 uploadedSignatures.splice(index, 1);
                 updateSignaturesList();
-                showNotification('Signature supprimée', 'success');
+                _showNotification('Signature supprimée', 'success');
             }
         } else {
-            const data = await response.json();
-            showNotification(data.message || 'Erreur suppression', 'error');
+            const data = await response.json().catch(() => ({}));
+            _showNotification(data.message || 'Erreur suppression', 'error');
         }
     } catch (error) {
-        hideLoader();
+        _hideLoader();
         const index = uploadedSignatures.findIndex(s => s.id === sigId);
-        if (index > -1) {
-            uploadedSignatures.splice(index, 1);
-            updateSignaturesList();
-        }
+        if (index > -1) { uploadedSignatures.splice(index, 1); updateSignaturesList(); }
     }
 }
 
-/* ============================================================
-   NAVIGATION
-   ============================================================ */
+// ============================================================
+// NAVIGATION
+// ============================================================
 function goBackToClientInfo() {
     document.getElementById('client-info-section').style.display = 'block';
-    document.getElementById('signatures-section').style.display = 'none';
+    document.getElementById('signatures-section').style.display  = 'none';
 }
 
-/* ============================================================
-   FINALISATION
-   ============================================================ */
+// ============================================================
+// FINALISATION
+// ============================================================
 async function finishEnrollment() {
     if (uploadedSignatures.length < 2) {
-        showNotification('Minimum 2 signatures requises', 'error');
+        _showNotification('Minimum 2 signatures requises', 'error');
         return;
     }
-
-    showLoader('Finalisation de l\'enrôlement...');
-
+    _showLoader('Finalisation…');
     try {
-        const response = await fetch(`${API_URL}/clients/${currentClientId}`);
+        const response = await fetch(`${ENROLL_API_URL}/clients/${currentClientId}`);
         const data = await response.json();
-        hideLoader();
+        _hideLoader();
 
         if (data.success) {
             const client = data.client;
             document.getElementById('signatures-section').style.display = 'none';
-
             const successSection = document.getElementById('success-section');
-            successSection.style.display = 'block';
-
-            document.getElementById('success-message').innerHTML = `
-                <strong>${client.first_name} ${client.last_name}</strong> a été enrôlé avec succès!<br>
-                <small>ID Client: ${client.id}</small><br>
-                <small>Signatures enregistrées: ${client.signatures_count}</small>
-            `;
-
-            successSection.scrollIntoView({ behavior: 'smooth' });
+            const successMsg     = document.getElementById('success-message');
+            if (successSection) {
+                successSection.style.display = 'block';
+                if (successMsg) {
+                    successMsg.innerHTML = `
+                        <strong>${client.first_name} ${client.last_name}</strong> a été enrôlé avec succès !<br>
+                        <small style="color:var(--txt-muted,#94a3b8);">ID Client : ${client.id}</small><br>
+                        <small style="color:var(--txt-muted,#94a3b8);">Signatures enregistrées : ${client.signatures_count}</small>
+                    `;
+                }
+                successSection.scrollIntoView({ behavior: 'smooth' });
+            }
         } else {
-            showNotification(data.message || 'Erreur finalisation', 'error');
+            _showNotification(data.message || 'Erreur de finalisation', 'error');
         }
     } catch (error) {
-        hideLoader();
-        showNotification('Erreur lors de la finalisation', 'error');
+        _hideLoader();
+        _showNotification('Erreur lors de la finalisation', 'error');
     }
 }
 
-/* ============================================================
-   STYLES
-   ============================================================ */
-const style = document.createElement('style');
-style.textContent = `
-    .upload-area {
-        cursor: pointer;
-        transition: all 0.3s ease;
-        border: 2px dashed #0066cc;
-        padding: 2rem;
-        text-align: center;
-        border-radius: 8px;
-    }
-    .upload-area:hover,
-    .upload-area.drag-over {
-        border-color: #0044aa;
-        background: #e8f4f8;
-        transform: scale(1.01);
-    }
-    .signature-item {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding: 1rem;
-        background: #f5f7fa;
-        border-radius: 8px;
-        margin-bottom: 0.5rem;
-        border-left: 4px solid #0066cc;
-    }
-    .sig-info { display: flex; align-items: center; gap: 1rem; }
-    .sig-number {
-        display: inline-flex; align-items: center; justify-content: center;
-        width: 2.5rem; height: 2.5rem; background: #0066cc; color: white;
-        border-radius: 50%; font-weight: bold; flex-shrink: 0;
-    }
-    .sig-name { margin: 0; font-weight: 600; }
-    .sig-info small { display: block; color: #6c757d; margin-top: 0.25rem; }
-    .btn-remove {
-        background: #dc3545; color: white; border: none;
-        padding: 0.5rem 1rem; border-radius: 4px;
-        cursor: pointer; transition: all 0.3s ease;
-    }
-    .btn-remove:hover { background: #c82333; }
-    .progress-container {
-        width: 100%; height: 10px; background: #e0e0e0;
-        border-radius: 10px; overflow: hidden; margin-bottom: 1rem;
-    }
-    .progress-bar {
-        height: 100%;
-        background: linear-gradient(90deg, #0066cc, #00a8e8);
-        transition: width 0.3s ease;
-    }
-    .progress-text { text-align: center; color: #6c757d; margin-bottom: 1rem; }
-    .success-card {
-        text-align: center; padding: 3rem 2rem;
-        background: linear-gradient(135deg, #f5f7fa 0%, #e8f4f8 100%);
-    }
-    .success-icon { font-size: 3rem; color: #28a745; margin-bottom: 1rem; }
-    .success-card h3 { color: #28a745; font-size: 1.8rem; margin-bottom: 0.5rem; }
-    .success-card p { color: #6c757d; margin-bottom: 1.5rem; }
-`;
-document.head.appendChild(style);
+// ============================================================
+// STYLES — injectés une seule fois, cohérents avec le thème dark
+// FIX CHEVAUCHEMENT : structure flex claire, pas de positions absolues
+//   conflictuelles, tailles de texte explicites
+// ============================================================
+const _enrollStyle = document.createElement('style');
+_enrollStyle.textContent = `
+    @keyframes _notifIn { from { opacity:0; transform:translateX(20px); } to { opacity:1; transform:translateX(0); } }
+    @keyframes spin      { to   { transform:rotate(360deg); } }
 
-console.log('✓ Enroll.js (multiple upload) chargé');
+    /* Zone upload */
+    .upload-area.drag-over {
+        border-color: var(--gold, #c9a84c) !important;
+        background: var(--gold-pale, rgba(201,168,76,0.12)) !important;
+        transform: scale(1.01);
+        transition: all 0.2s;
+    }
+
+    /* ── Liste des signatures uploadées ─────────────────── */
+    #signatures-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.6rem;
+        margin-top: 1.25rem;
+    }
+
+    .sig-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.75rem 1rem;
+        background: var(--ink-3, #152540);
+        border: 1px solid rgba(255,255,255,0.07);
+        border-left: 3px solid var(--gold, #c9a84c);
+        border-radius: 10px;
+        min-height: 56px;           /* hauteur fixe pour éviter les débordements */
+        box-sizing: border-box;
+    }
+
+    .sig-item-left {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        flex: 1;
+        min-width: 0;               /* permet le text-overflow dans les enfants */
+    }
+
+    .sig-item-badge {
+        flex-shrink: 0;
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        background: var(--gold-pale, rgba(201,168,76,0.12));
+        border: 1px solid var(--gold, #c9a84c);
+        color: var(--gold-2, #e8c97a);
+        font-size: 0.75rem;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .sig-item-info {
+        flex: 1;
+        min-width: 0;               /* nécessaire pour que overflow:hidden fonctionne */
+        display: flex;
+        flex-direction: column;
+        gap: 0.15rem;
+    }
+
+    .sig-item-name {
+        font-size: 0.82rem;
+        font-weight: 600;
+        color: var(--white, #fff);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .sig-item-meta {
+        font-size: 0.68rem;
+        color: var(--txt-muted, rgba(255,255,255,0.4));
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .sig-item-remove {
+        flex-shrink: 0;
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+        background: rgba(248,113,113,0.1);
+        border: 1px solid rgba(248,113,113,0.25);
+        color: #f87171;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.75rem;
+        transition: all 0.2s;
+    }
+
+    .sig-item-remove:hover {
+        background: rgba(248,113,113,0.2);
+        border-color: rgba(248,113,113,0.5);
+        transform: scale(1.05);
+    }
+`;
+document.head.appendChild(_enrollStyle);
+
+console.log('✓ enroll.js (corrigé v2 — double picker + chevauchement) chargé');
